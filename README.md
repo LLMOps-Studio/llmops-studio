@@ -138,7 +138,7 @@ sequenceDiagram
 **Recommended: Docker Compose** (brings up Ollama, MLflow, ChromaDB, Studio Core, the UI, and all five labs together):
 
 ```bash
-cd ../../LLMOpsPlatform/llmops-platform
+cd ../llmops-platform
 docker compose up --build
 ```
 
@@ -148,10 +148,10 @@ Then open `http://localhost:5173`.
 
 ```bash
 # 1. Start shared infra (Ollama, MLflow, Chroma) via the platform compose file
-cd ../../LLMOpsPlatform/llmops-platform && docker compose up -d ollama mlflow chromadb
+cd ../llmops-platform && docker compose up -d ollama mlflow chromadb
 
 # 2. Install this package + its sibling labs in editable mode
-cd ../../LLMOpsStudio/llmops-studio
+cd ../llmops-studio
 python -m venv .venv && source .venv/bin/activate  # .venv\Scripts\activate on Windows
 pip install -e .
 
@@ -159,7 +159,7 @@ pip install -e .
 uvicorn llmops_studio.app:app --reload --host 0.0.0.0 --port 8000
 
 # 4. In a separate terminal, run the UI
-cd ../../LLMOpsUI && npm install && npm run dev
+cd ../llmops-studio-ui && npm install && npm run dev
 ```
 
 ## API Reference
@@ -186,4 +186,4 @@ cd ../../LLMOpsUI && npm install && npm run dev
 
 ---
 
-*Part of the [LLMOps Labs](../../LLMOpsPlatform/llmops-platform) ecosystem — see the platform README for how this fits together with the other laboratories.*
+*Part of the [LLMOps Labs](../llmops-platform) ecosystem — see the platform README for how this fits together with the other laboratories.*
