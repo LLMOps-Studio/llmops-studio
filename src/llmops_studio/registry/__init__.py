@@ -1,11 +1,15 @@
 from llmops_studio.core.engine import DAGEngine
+from llmops_studio.registry.agentic_nodes import (
+    CodeReviewNode,
+    ConversationalMemoryNode,
+)
 from llmops_studio.registry.evaluation_nodes import (
+    FaithfulnessRelevanceScorerNode,
     PromptComparisonNode,
     RAGConfigBenchmarkNode,
     SchemaValidationNode,
-    FaithfulnessRelevanceScorerNode
 )
-from llmops_studio.registry.agentic_nodes import CodeReviewNode, ConversationalMemoryNode
+
 
 def populate_node_registry(engine: DAGEngine) -> DAGEngine:
     """Registers all standalone lab evaluation nodes into the central DAG Engine."""

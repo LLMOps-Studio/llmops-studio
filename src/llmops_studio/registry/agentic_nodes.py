@@ -1,6 +1,8 @@
 import os
+from typing import Any
+
 import requests
-from typing import Any, Dict
+
 from llmops_studio.core.node import BaseNode
 
 # FIX (Faz 8.1): these were hardcoded to http://localhost:8005 / :8006, which
@@ -19,35 +21,46 @@ class CodeReviewNode(BaseNode):
     Wraps the Review Lab capabilities into a DAG node for automated static analysis.
     Adheres to the Standard Output Contract for downstream evaluators.
     """
-    def execute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
+
+    def execute(self, inputs: dict[str, Any]) -> dict[str, Any]:
         # 1. Resolve dynamic input from upstream nodes or fallback to static config
         data_key = self.config.get("data_key")
-        code_snippet = inputs.get(data_key, "") if data_key else self.config.get("code_snippet", "")
-        
+        code_snippet = (
+            inputs.get(data_key, "")
+            if data_key
+            else self.config.get("code_snippet", "")
+        )
+
         if not code_snippet:
-            return {"status": "skipped", "context": "", "response": "No code snippet provided."}
+            return {
+                "status": "skipped",
+                "context": "",
+                "response": "No code snippet provided.",
+            }
 
         try:
             # 2. Execute via the independent Review Lab microservice
             response = requests.post(
                 f"{REVIEW_LAB_URL}/review",
                 json={"code_snippet": code_snippet},
-                timeout=120
+                timeout=120,
             )
             response.raise_for_status()
             review_result = response.json()
-            
+
             # 3. Return strictly formatted payload
             return {
                 "status": "success",
                 "context": code_snippet,
-                "response": str(review_result)
+                "response": str(review_result),
             }
-        except Exception as e:
+        # Any failure (HTTP error, timeout, bad response) should degrade to
+        # an error node output, not crash the whole DAG run.
+        except Exception as e:  # noqa: BLE001
             return {
                 "status": "error",
                 "context": code_snippet,
-                "response": f"Review execution failed: {str(e)}"
+                "response": f"Review execution failed: {e!s}",
             }
 
 
@@ -55,35 +68,34 @@ class ConversationalMemoryNode(BaseNode):
     """
     Wraps the Memory Lab capabilities to test agentic context retention within a pipeline.
     """
-    def execute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
+
+    def execute(self, inputs: dict[str, Any]) -> dict[str, Any]:
         message = self.config.get("message", "")
         session_id = self.config.get("session_id", "dag_pipeline_session")
-        
+
         # Optionally accept conversational history from upstream nodes
         history = inputs.get("history", [])
 
         try:
             response = requests.post(
                 f"{MEMORY_LAB_URL}/chat",
-                json={
-                    "session_id": session_id,
-                    "message": message,
-                    "history": history
-                },
-                timeout=120
+                json={"session_id": session_id, "message": message, "history": history},
+                timeout=120,
             )
             response.raise_for_status()
             chat_result = response.json().get("response", "")
-            
+
             return {
                 "status": "success",
                 "context": message,
                 "response": chat_result,
-                "session_id": session_id
+                "session_id": session_id,
             }
-        except Exception as e:
+        # Any failure (HTTP error, timeout, bad response) should degrade to
+        # an error node output, not crash the whole DAG run.
+        except Exception as e:  # noqa: BLE001
             return {
                 "status": "error",
                 "context": message,
-                "response": f"Memory agent execution failed: {str(e)}"
+                "response": f"Memory agent execution failed: {e!s}",
             }

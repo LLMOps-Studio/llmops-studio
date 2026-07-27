@@ -1,18 +1,19 @@
 from abc import ABC, abstractmethod
-from typing import Any, Dict
+from typing import Any
+
 
 class BaseNode(ABC):
     """
     Abstract base class for all nodes in the LLMOps Studio DAG.
     Every lab component (Evaluation, Agentic, Training) must implement this.
     """
-    
-    def __init__(self, node_id: str, config: Dict[str, Any]):
+
+    def __init__(self, node_id: str, config: dict[str, Any]):
         self.node_id = node_id
         self.config = config
 
     @abstractmethod
-    def execute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
+    def execute(self, inputs: dict[str, Any]) -> dict[str, Any]:
         """
         Executes the core logic of the node.
 
@@ -35,4 +36,3 @@ class BaseNode(ABC):
             were added. New nodes should populate both even if only with a
             best-effort placeholder.
         """
-        pass
