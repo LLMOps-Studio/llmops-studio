@@ -20,6 +20,13 @@ dependencies = [
   "rag-benchmark-lab",
   "review-lab",
   "schema-lab",
+  # Pulled in transitively via promptops-lab's deepeval dependency. Every
+  # other lab pins langchain-core<0.4, which forces this repo's combined
+  # install to resolve an older deepeval whose gemini_model.py
+  # unconditionally imports google.genai without declaring it as a
+  # dependency -- a real bug in that deepeval version's own packaging,
+  # only surfaced once all sibling labs are installed together.
+  "google-genai",
 ]
 
 [project.optional-dependencies]
