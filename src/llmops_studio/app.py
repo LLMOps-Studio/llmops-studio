@@ -1,14 +1,19 @@
 import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from llmops_common.observability.instrumentation import instrument_app
+
 from llmops_studio.api import router
+
 
 def create_app() -> FastAPI:
     app = FastAPI(
         title="LLMOps Studio API",
         description="Backend engine for the LLMOps General Purpose Platform",
-        version="1.0.0"
+        version="1.0.0",
     )
+    instrument_app(app)
 
     # FIX: this previously only allowed http://localhost:3000, but the UI
     # is served by nginx on port 5173 in docker-compose (studio-ui ->
@@ -33,5 +38,6 @@ def create_app() -> FastAPI:
         return {"status": "healthy", "service": "llmops-studio"}
 
     return app
+
 
 app = create_app()

@@ -1,10 +1,10 @@
 import os
+from typing import Any
 
+import mlflow
+import requests  # Eklenen import
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from typing import Dict, Any, List
-import mlflow
-import requests # Eklenen import
 
 from llmops_studio.core.engine import DAGEngine
 from llmops_studio.core.project_registry import ProjectRegistry
@@ -17,21 +17,25 @@ project_registry = ProjectRegistry()
 
 router = APIRouter(prefix="/api/v1")
 
+
 # Pydantic model for incoming DAG execution requests
 class DAGExecutionRequest(BaseModel):
     project_name: str
-    dag_definition: Dict[str, Any]
-    initial_state: Dict[str, Any] = {}
+    dag_definition: dict[str, Any]
+    initial_state: dict[str, Any] = {}
+
 
 @router.get("/projects", summary="List available projects")
 def get_projects():
     """Returns a list of all registered projects (e.g., Finwise, Real Estate AI)."""
     return {"projects": project_registry.list_projects()}
 
+
 @router.get("/nodes", summary="List available node types")
 def get_nodes():
     """Returns the catalog of nodes available for the React Flow canvas."""
     return {"nodes": list(engine.node_registry.keys())}
+
 
 @router.get("/models", summary="List available Ollama models")
 def get_models():
@@ -52,12 +56,15 @@ def get_models():
         data = response.json()
         models = [model["name"] for model in data.get("models", [])]
         if not models:
-            print(f"Warning: Ollama at {ollama_host} reachable but has no models pulled.")
+            print(
+                f"Warning: Ollama at {ollama_host} reachable but has no models pulled."
+            )
         return {"models": models}
-    except Exception as e:
-        # Ollama unreachable -- keep the UI from crashing with a clearly-labeled fallback
+    # Ollama unreachable -- keep the UI from crashing with a clearly-labeled fallback
+    except Exception as e:  # noqa: BLE001
         print(f"Warning: Could not reach Ollama at {ollama_host}: {e}")
         return {"models": ["phi3:latest", "qwen2.5:3b", "llama3:8b"], "fallback": True}
+
 
 @router.post("/run-dag", summary="Execute a DAG")
 def run_dag(request: DAGExecutionRequest):
@@ -67,24 +74,26 @@ def run_dag(request: DAGExecutionRequest):
     try:
         # 1. Validate project context
         project_context = project_registry.get_project(request.project_name)
-        
+
         # 2. Inject project context into the initial state so nodes can access it
         state = request.initial_state.copy()
         state["_global_project_context"] = project_context
-        
+
         # 3. Execute the DAG
         results = engine.execute_dag(
-            dag_definition=request.dag_definition,
-            initial_state=state
+            dag_definition=request.dag_definition, initial_state=state
         )
-        
+
         return {
             "status": "success",
             "project": request.project_name,
-            "results": results
+            "results": results,
         }
-    except Exception as e:
+    # Any failure (unknown project, node error, DAG cycle, etc.) should be a
+    # clean 500, not an unhandled exception crashing the request.
+    except Exception as e:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=str(e))
+
 
 @router.get("/dashboard", summary="Aggregate metrics across all experiments")
 def get_dashboard_data():
@@ -120,7 +129,11 @@ def get_dashboard_data():
             {
                 "experiment_id": r.info.experiment_id,
                 "experiment_name": next(
-                    (e.name for e in experiments if e.experiment_id == r.info.experiment_id),
+                    (
+                        e.name
+                        for e in experiments
+                        if e.experiment_id == r.info.experiment_id
+                    ),
                     None,
                 ),
                 "run_id": r.info.run_id,
@@ -134,5 +147,9 @@ def get_dashboard_data():
         serialized_runs.sort(key=lambda r: r["start_time"], reverse=True)
 
         return {"runs": serialized_runs}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to fetch MLflow data: {str(e)}")
+    # Any MLflow connectivity/query failure should be a clean 500, not an
+    # unhandled exception crashing the dashboard request.
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(
+            status_code=500, detail=f"Failed to fetch MLflow data: {e!s}"
+        )
