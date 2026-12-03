@@ -9,7 +9,7 @@
 
 **LLMOps Studio** is a visual, DAG-based evaluation platform for local LLM pipelines. It lets you wire together retrieval, prompting, structured-extraction, code-review, and memory experiments as a drag-and-drop graph, execute them against a local Ollama instance, and get back reproducible, MLflow-tracked metrics — without writing a new evaluation script for every experiment.
 
-It started as the dedicated telemetry/testing harness for the *Finwise Scribe* thesis (an edge-hardware neuro-symbolic market-forecasting engine) and evolved into a general-purpose "Grafana for personal LLM projects": a plug-and-play evaluation layer meant to be reused across future projects, not a one-off script per repo.
+It started as the evaluation harness for a private downstream project and evolved into a general-purpose "Grafana for personal LLM projects": a plug-and-play evaluation layer meant to be reused across future projects, not a one-off script per repo.
 
 
 ## 📸 Studio Interface

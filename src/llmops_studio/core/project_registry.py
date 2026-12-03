@@ -7,7 +7,7 @@ import yaml
 
 class ProjectRegistry:
     """
-    Loads and manages different LLM projects (e.g., Finwise, Real Estate AI).
+    Loads and manages different LLM projects (e.g., support-refund-bot, ops-cv-extractor).
     Provides context to the DAGEngine so nodes know which datasets and models to use.
     """
 

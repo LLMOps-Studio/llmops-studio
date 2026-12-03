@@ -27,7 +27,7 @@ class DAGExecutionRequest(BaseModel):
 
 @router.get("/projects", summary="List available projects")
 def get_projects():
-    """Returns a list of all registered projects (e.g., Finwise, Real Estate AI)."""
+    """Returns a list of all registered projects (e.g., support-refund-bot, ops-cv-extractor)."""
     return {"projects": project_registry.list_projects()}
 
 
