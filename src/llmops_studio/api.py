@@ -4,7 +4,7 @@ from typing import Any
 import mlflow
 import requests
 from fastapi import APIRouter, HTTPException
-from llmops_common.client.base import auth_headers
+from llmops_common.client.auth import GatewayAuth
 from pydantic import BaseModel
 
 from llmops_studio.core.engine import DAGEngine
@@ -54,7 +54,7 @@ def get_models():
     try:
         response = requests.get(
             f"{ollama_host.rstrip('/')}/api/tags",
-            headers=auth_headers(),
+            headers=GatewayAuth.headers(),
             timeout=3,
         )
         response.raise_for_status()
