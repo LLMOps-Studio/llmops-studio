@@ -27,6 +27,9 @@ dependencies = [
   # dependency -- a real bug in that deepeval version's own packaging,
   # only surfaced once all sibling labs are installed together.
   "google-genai",
+  # Same transitive deepeval: its pytest plugin calls
+  # sentry_sdk.init(profiles_sample_rate=...), which sentry-sdk 3 rejects.
+  "sentry-sdk<3",
 ]
 
 [project.optional-dependencies]
