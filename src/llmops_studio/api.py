@@ -2,8 +2,9 @@ import os
 from typing import Any
 
 import mlflow
-import requests  # Eklenen import
+import requests
 from fastapi import APIRouter, HTTPException
+from llmops_common.client.base import auth_headers
 from pydantic import BaseModel
 
 from llmops_studio.core.engine import DAGEngine
@@ -51,7 +52,11 @@ def get_models():
     """
     ollama_host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
     try:
-        response = requests.get(f"{ollama_host.rstrip('/')}/api/tags", timeout=3)
+        response = requests.get(
+            f"{ollama_host.rstrip('/')}/api/tags",
+            headers=auth_headers(),
+            timeout=3,
+        )
         response.raise_for_status()
         data = response.json()
         models = [model["name"] for model in data.get("models", [])]
