@@ -13,7 +13,7 @@ def temp_projects_yaml():
     test_data = {
         "projects": [
             {
-                "name": "test-finwise",
+                "name": "test-support-bot",
                 "base_model": "llama3",
                 "dataset_source": "/fake/path/data.json",
             }
@@ -36,9 +36,9 @@ def test_project_registry_loads_correctly(temp_projects_yaml):
 
     # 2. Verify project listing
     projects = registry.list_projects()
-    assert "test-finwise" in projects
+    assert "test-support-bot" in projects
 
     # 3. Verify specific project details
-    finwise_context = registry.get_project("test-finwise")
-    assert finwise_context["base_model"] == "llama3"
-    assert finwise_context["dataset_source"] == "/fake/path/data.json"
+    project_context = registry.get_project("test-support-bot")
+    assert project_context["base_model"] == "llama3"
+    assert project_context["dataset_source"] == "/fake/path/data.json"

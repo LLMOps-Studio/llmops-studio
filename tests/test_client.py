@@ -19,7 +19,10 @@ def test_list_projects_reads_real_project_registry():
     response = client.get("/api/v1/projects")
 
     assert response.status_code == 200
-    assert set(response.json()["projects"]) == {"finwise-scribe", "real-estate-ai"}
+    assert set(response.json()["projects"]) == {
+        "support-refund-bot",
+        "ops-cv-extractor",
+    }
 
 
 def test_list_nodes_returns_registered_node_types():
