@@ -1,10 +1,10 @@
 """Reads and writes runs in the database."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from pydantic import TypeAdapter
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from llmops_studio.db import Database, NodeRunRow, RunRow
@@ -65,12 +65,19 @@ class RunStore:
                 row.finished_at = event.at
                 row.attempts = event.detail.get("attempts", row.attempts)
 
-    async def save_result(self, result: RunResult) -> None:
-        """Write the final state of every node, with outputs and errors."""
+    async def save_result(self, result: RunResult) -> bool:
+        """Write the final state of every node, with outputs and errors.
+
+        False when the run is no longer running: the reaper closed it
+        because its heartbeat stopped. The late result is dropped, so the
+        run and its gate verdict stay as the reaper left them.
+        """
         async with self._database.session() as session, session.begin():
             run = await session.get(RunRow, result.run_id)
             if run is None:
                 raise RunNotFoundError(result.run_id)
+            if run.status != RunStatus.RUNNING.value:
+                return False
             run.status = result.status.value
             run.finished_at = datetime.now(UTC)
             for row in run.nodes:
@@ -86,16 +93,57 @@ class RunStore:
                 )
                 row.error_type = node.error.type if node.error else None
                 row.error_message = node.error.message if node.error else None
+        return True
 
-    async def mark_failed(self, run_id: str, message: str) -> None:
-        """For a run that stopped outside the engine (a worker crash)."""
+    async def mark_failed(self, run_id: str, message: str) -> bool:
+        """For a run that stopped outside the engine (a worker crash).
+
+        False when the run had already ended: nothing changes then.
+        """
         async with self._database.session() as session, session.begin():
             run = await session.get(RunRow, run_id)
             if run is None:
                 raise RunNotFoundError(run_id)
+            if run.status != RunStatus.RUNNING.value:
+                return False
             run.status = RunStatus.FAILED.value
             run.finished_at = datetime.now(UTC)
             run.error = message
+            return True
+
+    async def beat(self, run_id: str) -> None:
+        async with self._database.session() as session, session.begin():
+            await session.execute(
+                update(RunRow)
+                .where(RunRow.id == run_id, RunRow.status == RunStatus.RUNNING.value)
+                .values(heartbeat_at=datetime.now(UTC))
+            )
+
+    async def stale(self, silent_for: timedelta, waiting_for: timedelta) -> list[str]:
+        """Running runs whose executor is gone.
+
+        A run that started has heartbeats: stale when the last one is older
+        than ``silent_for``. A run in the queue has none yet; it is stale
+        only after ``waiting_for``, as a busy queue is not an error.
+        """
+        now = datetime.now(UTC)
+        async with self._database.session() as session:
+            rows = await session.scalars(
+                select(RunRow.id).where(
+                    RunRow.status == RunStatus.RUNNING.value,
+                    or_(
+                        and_(
+                            RunRow.heartbeat_at.is_not(None),
+                            RunRow.heartbeat_at < now - silent_for,
+                        ),
+                        and_(
+                            RunRow.heartbeat_at.is_(None),
+                            RunRow.created_at < now - waiting_for,
+                        ),
+                    ),
+                )
+            )
+            return list(rows)
 
     async def unfinished(self) -> list[str]:
         async with self._database.session() as session:

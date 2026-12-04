@@ -1,7 +1,9 @@
 """Executes one recorded run: the same code in studio-core and in a worker."""
 
 import asyncio
+import contextlib
 import logging
+from datetime import timedelta
 
 from llmops_studio.engine import (
     FanOutObserver,
@@ -21,6 +23,9 @@ logger = logging.getLogger(__name__)
 
 
 class RunRunner:
+    # The executor writes a heartbeat this often while a run executes.
+    HEARTBEAT_S = 30.0
+
     def __init__(
         self, catalog: NodeCatalog, store: RunStore, broker: RunEventBroker
     ) -> None:
@@ -43,31 +48,61 @@ class RunRunner:
         """
         status = RunStatus.FAILED
         result = None
+        owned = True
+        heartbeat = asyncio.create_task(self._heartbeat(run_id))
         try:
             record = await self._store.get(run_id)
             executor = WorkflowExecutor(self._catalog, self._observer)
             result = await executor.execute(
                 record.workflow, run_id=run_id, params=record.params
             )
-            await self._store.save_result(result)
+            owned = await self._store.save_result(result)
             status = result.status
         except asyncio.CancelledError:
             await self._store.mark_failed(run_id, "cancelled: the executor stopped")
             raise
         except Exception as error:
             logger.exception("run %s stopped", run_id)
-            await self._store.mark_failed(run_id, f"{type(error).__name__}: {error}")
+            owned = await self._store.mark_failed(
+                run_id, f"{type(error).__name__}: {error}"
+            )
         finally:
-            await self.finish(run_id, result, status)
+            heartbeat.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await heartbeat
+            if owned:
+                await self.finish(run_id, result, status)
+            else:
+                logger.warning(
+                    "run %s was closed by the reaper; result dropped", run_id
+                )
         return status
 
     async def recover(self, message: str) -> int:
-        """Close runs that a stopped process left as running."""
-        run_ids = await self._store.unfinished()
+        """Close runs that a stopped process left as running (inline)."""
+        return await self._close(await self._store.unfinished(), message)
+
+    async def reap(self, silent_for: timedelta, waiting_for: timedelta) -> int:
+        """Close runs whose worker is gone (Celery): no heartbeat for
+        ``silent_for``, or never started in ``waiting_for``."""
+        run_ids = await self._store.stale(silent_for, waiting_for)
+        return await self._close(run_ids, "worker lost: no heartbeat")
+
+    async def _close(self, run_ids: list[str], message: str) -> int:
+        closed = 0
         for run_id in run_ids:
-            await self._store.mark_failed(run_id, message)
-            await self.finish(run_id, None, RunStatus.FAILED)
-        return len(run_ids)
+            if await self._store.mark_failed(run_id, message):
+                await self.finish(run_id, None, RunStatus.FAILED)
+                closed += 1
+        return closed
+
+    async def _heartbeat(self, run_id: str) -> None:
+        while True:
+            try:
+                await self._store.beat(run_id)
+            except Exception:
+                logger.warning("heartbeat of run %s failed", run_id, exc_info=True)
+            await asyncio.sleep(self.HEARTBEAT_S)
 
     async def finish(
         self, run_id: str, result: RunResult | None, status: RunStatus

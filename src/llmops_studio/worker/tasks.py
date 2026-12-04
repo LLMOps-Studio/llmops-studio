@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from datetime import timedelta
 
 from celery import Task
 
@@ -21,6 +22,11 @@ class WorkerJobs:
     pools and HTTP clients belong to one loop, so each task builds its own
     parts and closes them at the end.
     """
+
+    # Six missed heartbeats (RunRunner.HEARTBEAT_S = 30 s): the worker is gone.
+    SILENT_FOR = timedelta(minutes=3)
+    # A run that no worker started in a day will not start.
+    WAITING_FOR = timedelta(hours=24)
 
     def __init__(self, config: StudioConfig) -> None:
         self._config = config
@@ -42,6 +48,16 @@ class WorkerJobs:
         logger.info("nightly: %d gate run(s) queued", len(started))
         return [gate.id for gate in started]
 
+    async def reap_runs(self) -> int:
+        services = StudioServices(self._config)
+        try:
+            closed = await services.runner.reap(self.SILENT_FOR, self.WAITING_FOR)
+        finally:
+            await services.close()
+        if closed:
+            logger.warning("reaper: closed %d run(s) of lost workers", closed)
+        return closed
+
 
 class RunWorkflowTask(Task):
     name = CeleryLauncher.TASK
@@ -55,3 +71,10 @@ class NightlyGatesTask(Task):
 
     def run(self) -> list[int]:
         return asyncio.run(WorkerJobs(StudioConfig.from_env()).nightly_gates())
+
+
+class ReapRunsTask(Task):
+    name = StudioCelery.REAP_TASK
+
+    def run(self) -> int:
+        return asyncio.run(WorkerJobs(StudioConfig.from_env()).reap_runs())

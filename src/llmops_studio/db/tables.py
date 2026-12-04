@@ -42,6 +42,9 @@ class RunRow(Base):
     finished_at: Mapped[datetime | None]
     # Set when the run stopped outside the engine, e.g. a worker crash.
     error: Mapped[str | None] = mapped_column(Text)
+    # Written by the executor while the run executes; a run without a
+    # fresh heartbeat lost its worker.
+    heartbeat_at: Mapped[datetime | None]
 
     nodes: Mapped[list["NodeRunRow"]] = relationship(
         back_populates="run",

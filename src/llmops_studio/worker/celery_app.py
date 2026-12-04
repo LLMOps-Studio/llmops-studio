@@ -9,6 +9,8 @@ from llmops_studio.runs import CeleryLauncher
 
 class StudioCelery:
     NIGHTLY_TASK = "studio.nightly_gates"
+    REAP_TASK = "studio.reap_runs"
+    REAP_EVERY_S = 300.0
 
     @classmethod
     def create(cls, config: StudioConfig) -> Celery:
@@ -30,7 +32,13 @@ class StudioCelery:
                     "task": cls.NIGHTLY_TASK,
                     "schedule": crontab(minute=0, hour=config.nightly_hour_utc),
                     "options": {"queue": "runs"},
-                }
+                },
+                # Closes runs whose worker died (see RunRunner.reap).
+                "reap-runs": {
+                    "task": cls.REAP_TASK,
+                    "schedule": cls.REAP_EVERY_S,
+                    "options": {"queue": "runs"},
+                },
             },
         )
         return app

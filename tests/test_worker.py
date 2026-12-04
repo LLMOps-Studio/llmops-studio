@@ -1,15 +1,23 @@
 import asyncio
 import shutil
+from datetime import UTC, datetime, timedelta
 
 import fakeredis
 import pytest
 from gate_setup import AGENT, GateStudio
 from node_fakes import TicketDataset
+from sqlalchemy import update
 
 from llmops_studio.config.settings import StudioConfig
 from llmops_studio.db import Migrator
+from llmops_studio.db.tables import RunRow
 from llmops_studio.engine import RunEvent, RunStatus, Workflow, WorkflowNode
-from llmops_studio.runs import CeleryLauncher, RunRequest, ValkeyEventBroker
+from llmops_studio.runs import (
+    CeleryLauncher,
+    InlineLauncher,
+    RunRequest,
+    ValkeyEventBroker,
+)
 from llmops_studio.services import StudioServices
 from llmops_studio.worker.app import app as worker_app
 from llmops_studio.worker.tasks import WorkerJobs
@@ -165,3 +173,96 @@ class TestNightly:
 @pytest.fixture(autouse=True)
 def _no_real_valkey(monkeypatch):
     monkeypatch.delenv("VALKEY_URL", raising=False)
+
+
+class RunAges:
+    """Sets the clock fields of recorded runs, as if time had passed."""
+
+    def __init__(self, studio) -> None:
+        self._studio = studio
+
+    async def set(self, run_id: str, heartbeat_ago: timedelta | None, age: timedelta):
+        now = datetime.now(UTC)
+        async with self._studio.database.session() as session, session.begin():
+            await session.execute(
+                update(RunRow)
+                .where(RunRow.id == run_id)
+                .values(
+                    heartbeat_at=now - heartbeat_ago if heartbeat_ago else None,
+                    created_at=now - age,
+                )
+            )
+
+
+class TestReaper:
+    SILENT = timedelta(minutes=3)
+    WAITING = timedelta(hours=24)
+
+    def prepare(self, gates) -> str:
+        return gates.admin.portal.call(
+            gates.studio.runs.prepare, RunRequest(workflow=LOADER_ONLY)
+        )
+
+    def test_only_runs_of_lost_workers_are_closed(self, tmp_path):
+        with GateStudio.open(tmp_path) as gates:
+            ages = RunAges(gates.studio)
+            portal = gates.admin.portal
+            lost, alive, queued, forgotten = (self.prepare(gates) for _ in range(4))
+            portal.call(ages.set, lost, timedelta(minutes=10), timedelta(minutes=20))
+            portal.call(ages.set, alive, timedelta(seconds=20), timedelta(minutes=20))
+            portal.call(ages.set, queued, None, timedelta(hours=2))
+            portal.call(ages.set, forgotten, None, timedelta(days=2))
+
+            closed = portal.call(gates.studio.runner.reap, self.SILENT, self.WAITING)
+            status = {
+                run_id: gates.admin.get(f"/api/v1/runs/{run_id}").json()["status"]
+                for run_id in (lost, alive, queued, forgotten)
+            }
+        assert closed == 2
+        assert status == {
+            lost: "failed",
+            alive: "running",
+            queued: "running",
+            forgotten: "failed",
+        }
+
+    def test_reaped_gate_gets_error_and_a_late_result_is_dropped(
+        self, tmp_path, monkeypatch
+    ):
+        with GateStudio.open(tmp_path) as gates:
+            portal = gates.admin.portal
+            number = gates.version("good")
+            # The worker that took the run dies: nothing executes it.
+            monkeypatch.setattr(InlineLauncher, "launch", lambda self, run_id: None)
+            gate_row = gates.admin.post(
+                f"{AGENT}/versions/{number}/gates", json={"suite": "tickets"}
+            ).json()
+            run_id = gate_row["run_id"]
+            ages = RunAges(gates.studio)
+            portal.call(ages.set, run_id, timedelta(minutes=10), timedelta(minutes=20))
+            assert portal.call(gates.studio.runner.reap, self.SILENT, self.WAITING) == 1
+
+            # A slow worker ends the same run after the reaper closed it.
+            portal.call(gates.studio.runner.run, run_id)
+
+            gate = gates.admin.get(f"/api/v1/gates/{gate_row['id']}").json()
+            run = gates.admin.get(f"/api/v1/runs/{run_id}").json()
+        assert gate["verdict"] == "ERROR"
+        assert run["status"] == "failed"
+        assert run["error"] == "worker lost: no heartbeat"
+
+    def test_a_running_run_writes_heartbeats(self, tmp_path):
+        with GateStudio.open(tmp_path) as gates:
+            number = gates.version("good")
+            run_id = gates.gate(number)["run_id"]
+
+            async def heartbeat():
+                async with gates.studio.database.session() as session:
+                    run = await session.get(RunRow, run_id)
+                    return run.heartbeat_at
+
+            assert gates.admin.portal.call(heartbeat) is not None
+
+    def test_reaper_is_scheduled(self):
+        assert "studio.reap_runs" in worker_app.tasks
+        assert worker_app.conf.beat_schedule["reap-runs"]["schedule"] == 300.0
