@@ -13,6 +13,10 @@ dependencies = [
   "uvicorn",
   "pydantic>=2.0.0",
   "pyyaml",
+  "sqlalchemy[asyncio]>=2.0",
+  "alembic>=1.13",
+  "aiosqlite",
+  "asyncpg",
   "mlflow>=2.15,<3",
   "llmops-common",
   "promptops-lab",
@@ -35,6 +39,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "pytest",
+  "httpx",
   "ruff",
   "black",
   "mypy"

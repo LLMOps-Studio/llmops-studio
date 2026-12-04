@@ -128,9 +128,8 @@ class WorkflowExecutor:
                     type="Timeout",
                     message=f"no result after {node.spec.timeout_s:g} s",
                 )
-            except (
-                Exception
-            ) as error:  # noqa: BLE001 - any node error is a node failure
+            # Any error of a node is a failure of that node, not of the run.
+            except Exception as error:  # noqa: BLE001
                 result.error = NodeError(type=type(error).__name__, message=str(error))
             result.status = NodeRunStatus.FAILED
 

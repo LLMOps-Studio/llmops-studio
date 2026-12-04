@@ -8,3 +8,5 @@ mlruns/
 *.egg-info/
 dist/
 build/
+# Local SQLite database of studio-core
+studio.db
