@@ -125,6 +125,32 @@ class TestExecution:
 
         assert result.nodes["report"].outputs == {"report": False}
 
+    def test_multiple_input_gets_a_list_in_edge_order(self):
+        workflow = WorkflowBuilder.build(
+            [
+                ("a", "source"),
+                ("b", "source"),
+                ("up_a", "upper"),
+                ("up_b", "upper"),
+                ("count_a", "count"),
+                ("count_b", "count"),
+                ("all", "collect"),
+            ],
+            [
+                "a.dataset->up_a.dataset",
+                "b.dataset->up_b.dataset",
+                "up_a.predictions->count_a.predictions",
+                "up_b.predictions->count_b.predictions",
+                "count_b.scores->all.scores",
+                "count_a.scores->all.scores",
+            ],
+            a={"rows": ["x"]},
+            b={"rows": ["x", "y", "z"]},
+        )
+        result = asyncio.run(WorkflowExecutor(FakeCatalog.build()).execute(workflow))
+
+        assert result.nodes["all"].outputs == {"report": [3, 1]}
+
     def test_invalid_workflow_does_not_start(self):
         workflow = WorkflowBuilder.build([("up", "upper")], [])
         observer = RecordingObserver()
@@ -227,7 +253,13 @@ class TestCatalogAndFile:
 
         source = described["source"]
         assert source["outputs"] == [
-            {"name": "dataset", "type": "dataset", "required": True, "description": ""}
+            {
+                "name": "dataset",
+                "type": "dataset",
+                "required": True,
+                "multiple": False,
+                "description": "",
+            }
         ]
         assert source["config_schema"]["properties"]["delay_s"]["type"] == "number"
 

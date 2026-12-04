@@ -136,6 +136,21 @@ class OptionalInputNode(Node):
         return {"report": "scores" in inputs}
 
 
+class CollectNode(Node):
+    """Takes any number of score edges."""
+
+    spec = NodeSpec(
+        type="collect",
+        title="Collect",
+        category="report",
+        inputs=[Port(name="scores", type=PortType.SCORES, multiple=True)],
+        outputs=[Port(name="report", type=PortType.REPORT)],
+    )
+
+    async def run(self, inputs: dict[str, Any], context: RunContext) -> dict[str, Any]:
+        return {"report": [score["n"] for score in inputs["scores"]]}
+
+
 class RecordingObserver(RunObserver):
     def __init__(self) -> None:
         self.events: list[RunEvent] = []
@@ -154,6 +169,7 @@ class FakeCatalog:
         SlowNode,
         WrongOutputNode,
         OptionalInputNode,
+        CollectNode,
     )
 
     @classmethod

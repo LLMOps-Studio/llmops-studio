@@ -107,7 +107,7 @@ class WorkflowExecutor:
     ) -> None:
         result = results[spec_node.id]
         node = self._catalog.create(spec_node.id, spec_node.type, spec_node.config)
-        inputs = self._collect_inputs(workflow, spec_node.id, results)
+        inputs = self._collect_inputs(node, workflow, spec_node.id, results)
 
         result.status = NodeRunStatus.RUNNING
         result.started_at = datetime.now(UTC)
@@ -148,13 +148,22 @@ class WorkflowExecutor:
 
     @staticmethod
     def _collect_inputs(
-        workflow: Workflow, node_id: str, results: dict[str, NodeRunResult]
+        node: Node,
+        workflow: Workflow,
+        node_id: str,
+        results: dict[str, NodeRunResult],
     ) -> dict[str, Any]:
-        return {
-            edge.target_port: results[edge.source].outputs[edge.source_port]
-            for edge in workflow.edges
-            if edge.target == node_id
-        }
+        inputs: dict[str, Any] = {}
+        for edge in workflow.edges:
+            if edge.target != node_id:
+                continue
+            value = results[edge.source].outputs[edge.source_port]
+            port = node.spec.input(edge.target_port)
+            if port is not None and port.multiple:
+                inputs.setdefault(edge.target_port, []).append(value)
+            else:
+                inputs[edge.target_port] = value
+        return inputs
 
     @staticmethod
     def _checked_outputs(node: Node, outputs: dict[str, Any]) -> dict[str, Any]:

@@ -18,8 +18,8 @@ class WorkflowValidator:
     - each node config is valid for the config model of its type
     - each edge connects an existing output port to an existing input port
       of the same type
-    - each input port has at most one edge, and each required input port
-      has one
+    - each input port has one edge at most (unless it takes ``multiple``),
+      and each required input port has one
     - the graph has no cycle
     """
 
@@ -133,7 +133,7 @@ class WorkflowValidator:
             ]
             for port in self._catalog.get(node.type).spec.inputs:
                 count = connected.count(port.name)
-                if count > 1:
+                if count > 1 and not port.multiple:
                     issues.append(
                         ValidationIssue(
                             code="multiple_edges",

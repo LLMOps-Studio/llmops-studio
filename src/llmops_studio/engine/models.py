@@ -15,13 +15,14 @@ class PortType(str, Enum):
     """
 
     DATASET = "dataset"
-    MODEL_REF = "model_ref"
+    MODEL = "model"
     PROMPT = "prompt"
     PREDICTIONS = "predictions"
+    RATE = "rate"
+    LATENCY = "latency"
     SCORES = "scores"
-    LATENCIES = "latencies"
     COMPARISON = "comparison"
-    GATE_DECISION = "gate_decision"
+    VERDICT = "verdict"
     REPORT = "report"
 
 
@@ -29,6 +30,10 @@ class Port(BaseModel):
     name: str
     type: PortType
     required: bool = True
+    # An input with ``multiple`` takes any number of edges; the node gets a
+    # list, in the order of the edges in the workflow (e.g. the rates of
+    # several checks into one gate).
+    multiple: bool = False
     description: str = ""
 
 
