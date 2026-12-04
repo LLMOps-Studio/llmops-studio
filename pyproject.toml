@@ -39,6 +39,9 @@ dependencies = [
   "sentry-sdk<3",
 ]
 
+[project.scripts]
+llmops = "llmops_studio.cli.main:Cli.entry"
+
 [project.optional-dependencies]
 dev = [
   "pytest",
