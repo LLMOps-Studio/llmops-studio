@@ -19,7 +19,12 @@ from llmops_studio.engine import NodeCatalog
 from llmops_studio.errors import StudioError
 from llmops_studio.nodes import StudioCatalog
 from llmops_studio.routes import NodeRoutes, RunRoutes, SystemRoutes
-from llmops_studio.runs import RunService, RunStore
+from llmops_studio.runs import (
+    InMemoryEventBroker,
+    RunEventStream,
+    RunService,
+    RunStore,
+)
 
 
 class StudioApp:
@@ -34,7 +39,10 @@ class StudioApp:
         self.config = config or StudioConfig.from_env()
         self.catalog = catalog or StudioCatalog.build()
         self.database = Database(self.config.database_url)
-        self.runs = RunService(self.catalog, RunStore(self.database))
+        store = RunStore(self.database)
+        broker = InMemoryEventBroker()
+        self.runs = RunService(self.catalog, store, broker)
+        self.stream = RunEventStream(broker, store)
 
     @classmethod
     def create(cls) -> FastAPI:
@@ -64,7 +72,7 @@ class StudioApp:
         for routes in (
             SystemRoutes(),
             NodeRoutes(self.catalog, legacy_node_types),
-            RunRoutes(self.runs),
+            RunRoutes(self.runs, self.stream),
         ):
             app.include_router(routes.router)
         return app

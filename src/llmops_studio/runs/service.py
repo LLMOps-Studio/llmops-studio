@@ -7,7 +7,7 @@ import uuid
 from llmops_studio.engine import (
     FanOutObserver,
     NodeCatalog,
-    RunObserver,
+    RunEvent,
     RunStatus,
     ValidationIssue,
     Workflow,
@@ -16,6 +16,7 @@ from llmops_studio.engine import (
 )
 from llmops_studio.errors import InvalidWorkflowError
 
+from .events import BrokerObserver, RunEventBroker
 from .models import RunAccepted, RunRecord, RunRequest, RunSummary
 from .recorder import RunRecorder
 from .store import RunStore
@@ -34,12 +35,15 @@ class RunService:
         self,
         catalog: NodeCatalog,
         store: RunStore,
-        observers: list[RunObserver] | None = None,
+        broker: RunEventBroker,
     ) -> None:
         self._catalog = catalog
         self._store = store
+        self._broker = broker
         self._validator = WorkflowValidator(catalog)
-        self._observers = [RunRecorder(store), *(observers or [])]
+        # The recorder comes first: the database has each state before
+        # subscribers hear of it.
+        self._observer = FanOutObserver([RunRecorder(store), BrokerObserver(broker)])
         self._tasks: set[asyncio.Task[None]] = set()
 
     def validate(self, workflow: Workflow) -> list[ValidationIssue]:
@@ -78,13 +82,19 @@ class RunService:
         await self.wait_idle()
 
     async def _execute(self, run_id: str, workflow: Workflow, params: dict) -> None:
-        executor = WorkflowExecutor(self._catalog, FanOutObserver(self._observers))
+        executor = WorkflowExecutor(self._catalog, self._observer)
+        status = RunStatus.FAILED
         try:
             result = await executor.execute(workflow, run_id=run_id, params=params)
             await self._store.save_result(result)
+            status = result.status
         except asyncio.CancelledError:
             await self._store.mark_failed(run_id, "cancelled: studio-core stopped")
             raise
         except Exception as error:
             logger.exception("run %s stopped", run_id)
             await self._store.mark_failed(run_id, f"{type(error).__name__}: {error}")
+        finally:
+            await self._broker.publish(
+                RunEvent(run_id=run_id, kind="run_finished", status=status.value)
+            )

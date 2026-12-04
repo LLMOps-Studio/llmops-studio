@@ -5,6 +5,7 @@ from engine_fakes import FakeCatalog
 from fastapi.testclient import TestClient
 
 from llmops_studio.config.settings import StudioConfig
+from llmops_studio.runs import RunEventStream
 from llmops_studio.server import StudioApp
 
 PIPELINE = {
@@ -165,3 +166,60 @@ class TestRuns:
             "status": "healthy",
             "service": "llmops-studio",
         }
+
+
+SLOW = {
+    "name": "slow",
+    "nodes": [
+        {"id": "src", "type": "source", "config": {"delay_s": 0.3}},
+        {"id": "up", "type": "upper"},
+    ],
+    "edges": [
+        {
+            "source": "src",
+            "source_port": "dataset",
+            "target": "up",
+            "target_port": "dataset",
+        }
+    ],
+}
+
+
+class TestEventStream:
+    def read(self, client, run_id: str) -> list[tuple[str, dict]]:
+        with client.stream("GET", f"/api/v1/runs/{run_id}/events") as response:
+            assert response.status_code == 200
+            assert response.headers["content-type"].startswith("text/event-stream")
+            body = "".join(response.iter_text())
+        return RunEventStream.parse(body)
+
+    def test_live_run_streams_snapshot_node_events_and_end(self, client):
+        run_id = client.post("/api/v1/runs", json={"workflow": SLOW}).json()["run_id"]
+
+        messages = self.read(client, run_id)
+
+        kinds = [(kind, data.get("node_id")) for kind, data in messages]
+        assert kinds[0] == ("snapshot", None)
+        assert messages[0][1]["status"] == "running"
+        assert kinds[-1] == ("run_finished", None)
+        assert messages[-1][1]["status"] == "succeeded"
+        assert ("node_finished", "up") in kinds
+        # The record is final when run_finished arrives.
+        assert client.get(f"/api/v1/runs/{run_id}").json()["status"] == "succeeded"
+
+    def test_finished_run_sends_only_the_snapshot(self, client):
+        run_id = client.post("/api/v1/runs", json={"workflow": PIPELINE}).json()[
+            "run_id"
+        ]
+        RunPoller.finished(client, run_id)
+
+        messages = self.read(client, run_id)
+
+        assert [kind for kind, _ in messages] == ["snapshot"]
+        assert messages[0][1]["status"] == "succeeded"
+        assert len(messages[0][1]["nodes"]) == 3
+
+    def test_unknown_run_is_404(self, client):
+        response = client.get("/api/v1/runs/nope/events")
+
+        assert response.status_code == 404
