@@ -8,6 +8,7 @@ from llmops_studio.engine import (
     FanOutObserver,
     NodeCatalog,
     RunEvent,
+    RunResult,
     RunStatus,
     ValidationIssue,
     Workflow,
@@ -17,6 +18,7 @@ from llmops_studio.engine import (
 from llmops_studio.errors import InvalidWorkflowError
 
 from .events import BrokerObserver, RunEventBroker
+from .finisher import RunFinisher
 from .models import RunAccepted, RunRecord, RunRequest, RunSummary
 from .recorder import RunRecorder
 from .store import RunStore
@@ -45,11 +47,21 @@ class RunService:
         # subscribers hear of it.
         self._observer = FanOutObserver([RunRecorder(store), BrokerObserver(broker)])
         self._tasks: set[asyncio.Task[None]] = set()
+        self._finishers: list[RunFinisher] = []
+
+    def add_finisher(self, finisher: RunFinisher) -> None:
+        self._finishers.append(finisher)
 
     def validate(self, workflow: Workflow) -> list[ValidationIssue]:
         return self._validator.validate(workflow)
 
     async def start(self, request: RunRequest) -> RunAccepted:
+        run_id = await self.prepare(request)
+        self.launch(run_id, request)
+        return RunAccepted(run_id=run_id, status=RunStatus.RUNNING)
+
+    async def prepare(self, request: RunRequest) -> str:
+        """Validate the workflow and record the run; it does not start yet."""
         issues = self.validate(request.workflow)
         if issues:
             raise InvalidWorkflowError(
@@ -58,12 +70,14 @@ class RunService:
             )
         run_id = uuid.uuid4().hex
         await self._store.create(run_id, request.workflow, request.params)
+        return run_id
+
+    def launch(self, run_id: str, request: RunRequest) -> None:
         task = asyncio.create_task(
             self._execute(run_id, request.workflow, request.params)
         )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
-        return RunAccepted(run_id=run_id, status=RunStatus.RUNNING)
 
     async def get(self, run_id: str) -> RunRecord:
         return await self._store.get(run_id)
@@ -84,6 +98,7 @@ class RunService:
     async def _execute(self, run_id: str, workflow: Workflow, params: dict) -> None:
         executor = WorkflowExecutor(self._catalog, self._observer)
         status = RunStatus.FAILED
+        result = None
         try:
             result = await executor.execute(workflow, run_id=run_id, params=params)
             await self._store.save_result(result)
@@ -95,6 +110,14 @@ class RunService:
             logger.exception("run %s stopped", run_id)
             await self._store.mark_failed(run_id, f"{type(error).__name__}: {error}")
         finally:
+            await self._finish(run_id, result)
             await self._broker.publish(
                 RunEvent(run_id=run_id, kind="run_finished", status=status.value)
             )
+
+    async def _finish(self, run_id: str, result: RunResult | None) -> None:
+        for finisher in self._finishers:
+            try:
+                await finisher.finished(run_id, result)
+            except Exception:
+                logger.exception("finisher of run %s failed", run_id)

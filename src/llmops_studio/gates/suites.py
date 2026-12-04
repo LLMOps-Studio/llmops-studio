@@ -1,0 +1,180 @@
+"""Loads suites from YAML and compiles a suite into a workflow."""
+
+import hashlib
+import json
+from pathlib import Path
+
+import yaml
+
+from llmops_studio.agents import VersionSpec
+from llmops_studio.engine import Workflow, WorkflowEdge, WorkflowNode
+from llmops_studio.errors import NotFoundError
+
+from .models import Suite
+
+
+class SuiteStore:
+    """Suites are files: ``<suites_dir>/<name>.yaml``, reviewed in git."""
+
+    def __init__(self, suites_dir: str, datasets_dir: str) -> None:
+        self._suites = Path(suites_dir)
+        self._datasets = Path(datasets_dir)
+
+    def load(self, name: str) -> Suite:
+        if not name.replace("-", "").replace("_", "").isalnum():
+            raise NotFoundError(f"suite '{name}' does not exist")
+        path = self._suites / f"{name}.yaml"
+        if not path.is_file():
+            raise NotFoundError(f"suite '{name}' does not exist")
+        return Suite.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+
+    def names(self) -> list[str]:
+        if not self._suites.is_dir():
+            return []
+        return sorted(path.stem for path in self._suites.glob("*.yaml"))
+
+    def suite_hash(self, suite: Suite) -> str:
+        """Hash of the suite and of its dataset file: a change of either
+        makes earlier gate results stale."""
+        digest = hashlib.sha256()
+        digest.update(
+            json.dumps(suite.model_dump(mode="json"), sort_keys=True).encode()
+        )
+        root = self._datasets.resolve()
+        dataset = (root / suite.dataset.path).resolve()
+        if dataset.is_relative_to(root) and dataset.is_file():
+            digest.update(dataset.read_bytes())
+        return digest.hexdigest()
+
+
+class SuiteCompiler:
+    """Builds the gate workflow of one suite, candidate and optional baseline.
+
+    One compiler per workflow. The result is an ordinary workflow: the
+    canvas can open it, and the run is stored like any other.
+    """
+
+    def __init__(self, suite: Suite) -> None:
+        self._suite = suite
+        self._nodes: list[WorkflowNode] = []
+        self._edges: list[WorkflowEdge] = []
+
+    def compile(
+        self,
+        candidate_ref: str,
+        candidate: VersionSpec,
+        baseline: VersionSpec | None = None,
+    ) -> Workflow:
+        suite = self._suite
+        checks = suite.checks
+        thresholds: dict[str, float] = {}
+
+        self._node(
+            "dataset",
+            "dataset_loader",
+            {
+                "path": suite.dataset.path,
+                "expected_field": suite.dataset.expected_field,
+                "fields": suite.dataset.fields,
+            },
+        )
+        self._branch("candidate", candidate)
+
+        if suite.json_schema is not None:
+            self._node("schema", "schema_check", {"json_schema": suite.json_schema})
+            self._edge("candidate_generate.predictions", "schema.predictions")
+            for name in ("json_valid", "schema_valid", "enum_valid"):
+                threshold = getattr(checks, name)
+                if threshold is not None:
+                    thresholds[name] = threshold.min_ci_lower
+                    self._edge(f"schema.{name}", "gate.rates")
+        if checks.match is not None:
+            thresholds["match"] = checks.match.min_ci_lower
+            self._edge("candidate_match.rate", "gate.rates")
+            self._edge("candidate_match.rate", "report.rates")
+        if checks.determinism is not None:
+            thresholds["determinism"] = checks.determinism.min_ci_lower
+            self._node("determinism", "determinism_check", {})
+            self._edge("candidate_generate.predictions", "determinism.predictions")
+            self._edge("determinism.rate", "gate.rates")
+        if checks.latency is not None:
+            self._node("latency", "latency_profile", {})
+            self._edge("candidate_generate.predictions", "latency.predictions")
+            self._edge("latency.latency", "gate.latency")
+            self._edge("latency.latency", "report.latency")
+        if checks.vs_baseline is not None and baseline is not None:
+            self._branch("baseline", baseline)
+            self._node(
+                "compare",
+                "compare_paired",
+                {"alpha": checks.vs_baseline.alpha, "min_n": suite.min_n.paired},
+            )
+            self._edge("baseline_match.scores", "compare.baseline")
+            self._edge("candidate_match.scores", "compare.candidate")
+            self._edge("compare.comparison", "gate.comparison")
+
+        self._node(
+            "gate",
+            "gate",
+            {
+                "rates": thresholds,
+                "p95_max_s": checks.latency.p95_max_s if checks.latency else None,
+                "min_n_rate": suite.min_n.rate,
+                "min_n_latency": suite.min_n.latency,
+            },
+        )
+        self._node("report", "report", {})
+        self._edge("gate.verdict", "report.verdict")
+        return Workflow(
+            name=f"gate {candidate_ref} {suite.ref}",
+            nodes=self._nodes,
+            edges=self._edges,
+        )
+
+    def _branch(self, prefix: str, spec: VersionSpec) -> None:
+        suite = self._suite
+        params = spec.params
+        self._node(
+            f"{prefix}_model",
+            "model_ref",
+            {
+                "alias": spec.model,
+                "temperature": params.get("temperature", 0.0),
+                "max_tokens": params.get("max_tokens", 512),
+            },
+        )
+        self._node(
+            f"{prefix}_prompt",
+            "prompt_template",
+            spec.prompt.model_dump(),
+        )
+        self._node(
+            f"{prefix}_generate",
+            "generate",
+            {"reruns": suite.reruns, "concurrency": suite.concurrency},
+        )
+        self._edge("dataset.dataset", f"{prefix}_generate.dataset")
+        self._edge(f"{prefix}_model.model", f"{prefix}_generate.model")
+        self._edge(f"{prefix}_prompt.prompt", f"{prefix}_generate.prompt")
+        if suite.scorer is not None:
+            self._node(
+                f"{prefix}_match",
+                "match_scorer",
+                {"name": "match", "scorer": suite.scorer.model_dump()},
+            )
+            self._edge(f"{prefix}_generate.predictions", f"{prefix}_match.predictions")
+
+    def _node(self, node_id: str, node_type: str, config: dict) -> None:
+        self._nodes.append(WorkflowNode(id=node_id, type=node_type, config=config))
+
+    def _edge(self, source: str, target: str) -> None:
+        source_node, source_port = source.split(".")
+        target_node, target_port = target.split(".")
+        self._edges.append(
+            WorkflowEdge(
+                source=source_node,
+                source_port=source_port,
+                target=target_node,
+                target_port=target_port,
+            )
+        )

@@ -6,6 +6,7 @@ from .events import (
     RunEventBroker,
     Subscription,
 )
+from .finisher import RunFinisher
 from .models import NodeRunRecord, RunAccepted, RunRecord, RunRequest, RunSummary
 from .recorder import RunRecorder
 from .service import RunService
@@ -19,6 +20,7 @@ __all__ = [
     "RunAccepted",
     "RunEventBroker",
     "RunEventStream",
+    "RunFinisher",
     "RunRecord",
     "RunRecorder",
     "RunRequest",

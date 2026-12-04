@@ -21,11 +21,13 @@ from llmops_studio.config.settings import StudioConfig
 from llmops_studio.db import Database, Migrator
 from llmops_studio.engine import NodeCatalog
 from llmops_studio.errors import StudioError
+from llmops_studio.gates import GateService, SuiteStore
 from llmops_studio.nodes import StudioCatalog
 from llmops_studio.routes import (
     AdminRoutes,
     AgentRoutes,
     AuthRoutes,
+    GateRoutes,
     NodeRoutes,
     RunRoutes,
     SystemRoutes,
@@ -62,6 +64,12 @@ class StudioApp:
         broker = InMemoryEventBroker()
         self.runs = RunService(self.catalog, store, broker)
         self.stream = RunEventStream(broker, store)
+        self.gates = GateService(
+            self.database,
+            self.policy,
+            SuiteStore(self.config.suites_dir, self.config.datasets_dir),
+            self.runs,
+        )
 
     @classmethod
     def create(cls) -> FastAPI:
@@ -93,6 +101,7 @@ class StudioApp:
             AuthRoutes(self.auth, self.authenticator, self.policy),
             AdminRoutes(self.auth, self.audit, self.authenticator, self.policy),
             AgentRoutes(self.registry, self.authenticator),
+            GateRoutes(self.gates, self.authenticator),
             NodeRoutes(self.catalog, self.authenticator, legacy_node_types),
             RunRoutes(self.runs, self.stream, self.authenticator, self.policy),
         ):

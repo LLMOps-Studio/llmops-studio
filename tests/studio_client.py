@@ -21,9 +21,10 @@ class StudioTestClient:
 
     @classmethod
     @contextmanager
-    def admin(cls, folder: Path, catalog: NodeCatalog | None = None):
+    def admin(cls, folder: Path, catalog: NodeCatalog | None = None, **settings):
         """Yield (client, studio); the client is signed in as the admin and
-        sends the CSRF header on every request."""
+        sends the CSRF header on every request. ``settings`` override
+        fields of StudioConfig."""
         scratch = None
         if cls.FAST_DIR.is_dir():
             scratch = Path(tempfile.mkdtemp(dir=cls.FAST_DIR, prefix="studio-test-"))
@@ -32,6 +33,7 @@ class StudioTestClient:
             database_url=f"sqlite+aiosqlite:///{folder / 'studio.db'}",
             admin_username=cls.ADMIN,
             admin_password=cls.ADMIN_PASSWORD,
+            **settings,
         )
         studio = StudioApp(config=config, catalog=catalog)
         try:

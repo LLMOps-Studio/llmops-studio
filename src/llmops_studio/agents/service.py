@@ -81,8 +81,8 @@ class RegistryService:
     ) -> TeamRecord:
         self._policy.require(principal, "team.members", team_slug)
         async with self._database.session() as session, session.begin():
-            team = await self._team(session, team_slug)
-            user = await self._user(session, username)
+            team = await self.find_team(session, team_slug)
+            user = await self.find_user(session, username)
             membership = await session.scalar(
                 select(MembershipRow).where(
                     MembershipRow.team_id == team.id, MembershipRow.user_id == user.id
@@ -107,8 +107,8 @@ class RegistryService:
     ) -> None:
         self._policy.require(principal, "team.members", team_slug)
         async with self._database.session() as session, session.begin():
-            team = await self._team(session, team_slug)
-            user = await self._user(session, username)
+            team = await self.find_team(session, team_slug)
+            user = await self.find_user(session, username)
             membership = await session.scalar(
                 select(MembershipRow).where(
                     MembershipRow.team_id == team.id, MembershipRow.user_id == user.id
@@ -132,8 +132,8 @@ class RegistryService:
     ) -> AgentRecord:
         self._policy.require(principal, "agent.create", team_slug)
         async with self._database.session() as session, session.begin():
-            team = await self._team(session, team_slug)
-            owner = await self._user(session, body.owner) if body.owner else None
+            team = await self.find_team(session, team_slug)
+            owner = await self.find_user(session, body.owner) if body.owner else None
             agent = AgentRow(
                 team_id=team.id,
                 slug=body.slug,
@@ -162,7 +162,7 @@ class RegistryService:
     ) -> list[AgentRecord]:
         self._policy.require(principal, "agent.read", team_slug)
         async with self._database.session() as session:
-            team = await self._team(session, team_slug)
+            team = await self.find_team(session, team_slug)
             agents = await session.scalars(
                 select(AgentRow)
                 .where(AgentRow.team_id == team.id)
@@ -175,8 +175,8 @@ class RegistryService:
     ) -> AgentRecord:
         self._policy.require(principal, "agent.read", team_slug)
         async with self._database.session() as session:
-            team = await self._team(session, team_slug)
-            agent = await self._agent(session, team, agent_slug)
+            team = await self.find_team(session, team_slug)
+            agent = await self.find_agent(session, team, agent_slug)
             return await self._agent_record(session, team, agent)
 
     # ---------------------------------------------------------- versions
@@ -188,8 +188,8 @@ class RegistryService:
         self._policy.require(principal, "version.create", team_slug)
         content_hash = spec.content_hash()
         async with self._database.session() as session, session.begin():
-            team = await self._team(session, team_slug)
-            agent = await self._agent(session, team, agent_slug)
+            team = await self.find_team(session, team_slug)
+            agent = await self.find_agent(session, team, agent_slug)
             existing = await session.scalar(
                 select(AgentVersionRow).where(
                     AgentVersionRow.agent_id == agent.id,
@@ -234,8 +234,8 @@ class RegistryService:
     ) -> list[VersionRecord]:
         self._policy.require(principal, "version.read", team_slug)
         async with self._database.session() as session:
-            team = await self._team(session, team_slug)
-            agent = await self._agent(session, team, agent_slug)
+            team = await self.find_team(session, team_slug)
+            agent = await self.find_agent(session, team, agent_slug)
             rows = await session.scalars(
                 select(AgentVersionRow)
                 .where(AgentVersionRow.agent_id == agent.id)
@@ -250,9 +250,9 @@ class RegistryService:
     ) -> VersionRecord:
         self._policy.require(principal, "version.read", team_slug)
         async with self._database.session() as session:
-            team = await self._team(session, team_slug)
-            agent = await self._agent(session, team, agent_slug)
-            row = await self._version(session, agent, number)
+            team = await self.find_team(session, team_slug)
+            agent = await self.find_agent(session, team, agent_slug)
+            row = await self.find_version(session, agent, number)
             return await self._version_record(session, team, agent, row)
 
     async def change_stage(
@@ -265,9 +265,9 @@ class RegistryService:
     ) -> VersionRecord:
         self._policy.require(principal, self.PERMISSION[change.stage], team_slug)
         async with self._database.session() as session, session.begin():
-            team = await self._team(session, team_slug)
-            agent = await self._agent(session, team, agent_slug)
-            row = await self._version(session, agent, number)
+            team = await self.find_team(session, team_slug)
+            agent = await self.find_agent(session, team, agent_slug)
+            row = await self.find_version(session, agent, number)
             current = Stage(row.stage)
             ref = self.ref(team_slug, agent_slug, number)
             if change.stage not in self.TRANSITIONS[current]:
@@ -306,7 +306,7 @@ class RegistryService:
     ) -> bool:
         """Production needs a PASS of the latest gate run of this version.
         Returns True when an admin overrides a missing PASS."""
-        verdict = await self._last_gate(session, row.id)
+        verdict = await self.last_gate(session, row.id)
         if verdict == "PASS":
             return False
         if not self._policy.allows(principal, "gate.override", None):
@@ -343,7 +343,7 @@ class RegistryService:
             )
 
     @staticmethod
-    async def _last_gate(session: AsyncSession, version_id: int) -> str | None:
+    async def last_gate(session: AsyncSession, version_id: int) -> str | None:
         return await session.scalar(
             select(GateRunRow.verdict)
             .where(
@@ -355,21 +355,21 @@ class RegistryService:
         )
 
     @staticmethod
-    async def _team(session: AsyncSession, slug: str) -> TeamRow:
+    async def find_team(session: AsyncSession, slug: str) -> TeamRow:
         team = await session.scalar(select(TeamRow).where(TeamRow.slug == slug))
         if team is None:
             raise NotFoundError(f"team '{slug}' does not exist")
         return team
 
     @staticmethod
-    async def _user(session: AsyncSession, username: str) -> UserRow:
+    async def find_user(session: AsyncSession, username: str) -> UserRow:
         user = await session.scalar(select(UserRow).where(UserRow.username == username))
         if user is None:
             raise NotFoundError(f"user '{username}' does not exist")
         return user
 
     @staticmethod
-    async def _agent(session: AsyncSession, team: TeamRow, slug: str) -> AgentRow:
+    async def find_agent(session: AsyncSession, team: TeamRow, slug: str) -> AgentRow:
         agent = await session.scalar(
             select(AgentRow).where(AgentRow.team_id == team.id, AgentRow.slug == slug)
         )
@@ -378,7 +378,7 @@ class RegistryService:
         return agent
 
     @staticmethod
-    async def _version(
+    async def find_version(
         session: AsyncSession, agent: AgentRow, number: int
     ) -> AgentVersionRow:
         row = await session.scalar(
@@ -443,7 +443,7 @@ class RegistryService:
             spec=VersionSpec.model_validate(row.spec),
             created_by=creator.username if creator else None,
             created_at=row.created_at,
-            last_gate=await self._last_gate(session, row.id),
+            last_gate=await self.last_gate(session, row.id),
         )
 
     @staticmethod

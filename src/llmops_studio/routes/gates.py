@@ -1,0 +1,52 @@
+"""Gate runs: ``/api/v1/.../versions/{n}/gates``, ``/api/v1/gates/{id}``."""
+
+from fastapi import APIRouter, Request
+
+from llmops_studio.auth import Authenticator
+from llmops_studio.gates import GateRequest, GateRunRecord, GateService
+
+VERSION = "/teams/{team}/agents/{agent}/versions/{number}"
+
+
+class GateRoutes:
+    def __init__(self, service: GateService, authenticator: Authenticator) -> None:
+        self._service = service
+        self._auth = authenticator
+        self.router = APIRouter(prefix="/api/v1", tags=["gates"])
+        routes = [
+            (VERSION + "/gates", self.start, "POST", GateRunRecord, 202),
+            (VERSION + "/gates", self.list_gates, "GET", list[GateRunRecord], 200),
+            ("/gates/{gate_id}", self.get_gate, "GET", GateRunRecord, 200),
+            ("/suites", self.list_suites, "GET", list[str], 200),
+        ]
+        for path, endpoint, method, model, status in routes:
+            self.router.add_api_route(
+                path,
+                endpoint,
+                methods=[method],
+                response_model=model,
+                status_code=status,
+            )
+
+    async def start(
+        self, team: str, agent: str, number: int, body: GateRequest, request: Request
+    ) -> GateRunRecord:
+        """Start a gate run. A result for the same inputs returns at once
+        with ``reused: true``; poll ``/gates/{id}`` or the run's events."""
+        return await self._service.start(
+            await self._auth.principal(request), team, agent, number, body
+        )
+
+    async def list_gates(
+        self, team: str, agent: str, number: int, request: Request
+    ) -> list[GateRunRecord]:
+        return await self._service.history(
+            await self._auth.principal(request), team, agent, number
+        )
+
+    async def get_gate(self, gate_id: int, request: Request) -> GateRunRecord:
+        return await self._service.get(await self._auth.principal(request), gate_id)
+
+    async def list_suites(self, request: Request) -> list[str]:
+        await self._auth.principal(request)
+        return self._service.suite_names()

@@ -1,0 +1,13 @@
+# Gate profile for agents that answer from a given context.
+name: rag
+version: "1"
+description: Answer a question from a short context. The answer must contain the fact.
+dataset:
+  path: suites/rag.jsonl
+  expected_field: answer
+  fields: [context, question]
+scorer: {name: contains}
+checks:
+  match: {min_ci_lower: 0.70}
+  latency: {p95_max_s: 10}
+  vs_baseline: {alpha: 0.05}

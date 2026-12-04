@@ -1,0 +1,244 @@
+"""Gate runs: a suite against one agent version, with an optional baseline."""
+
+import logging
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from llmops_studio.agents import RegistryService, Stage, VersionSpec
+from llmops_studio.audit import AuditLog
+from llmops_studio.auth import AccessPolicy, Principal
+from llmops_studio.db import Database
+from llmops_studio.db.tables import (
+    AgentRow,
+    AgentVersionRow,
+    GateRunRow,
+    TeamRow,
+    UserRow,
+)
+from llmops_studio.engine import NodeRunStatus, RunResult
+from llmops_studio.errors import ConflictError, NotFoundError
+from llmops_studio.runs import RunFinisher, RunRequest, RunService
+
+from .models import GateRequest, GateRunRecord
+from .suites import SuiteCompiler, SuiteStore
+
+logger = logging.getLogger(__name__)
+
+
+class GateService(RunFinisher):
+    """Starts gate runs and writes their verdict when the run ends.
+
+    Change detection: a gate result belongs to (version content, baseline,
+    suite and its data). When all of them are unchanged, the earlier result
+    is returned and no model is called again.
+    """
+
+    # Verdict of a gate run whose workflow failed before the gate node.
+    ERROR = "ERROR"
+
+    def __init__(
+        self,
+        database: Database,
+        policy: AccessPolicy,
+        suites: SuiteStore,
+        runs: RunService,
+    ) -> None:
+        self._database = database
+        self._policy = policy
+        self._suites = suites
+        self._runs = runs
+        runs.add_finisher(self)
+
+    async def start(
+        self,
+        principal: Principal,
+        team_slug: str,
+        agent_slug: str,
+        number: int,
+        request: GateRequest,
+    ) -> GateRunRecord:
+        self._policy.require(principal, "gate.run", team_slug)
+        async with self._database.session() as session:
+            team = await RegistryService.find_team(session, team_slug)
+            agent = await RegistryService.find_agent(session, team, agent_slug)
+            version = await RegistryService.find_version(session, agent, number)
+            baseline = await self._baseline(session, agent, version, request.baseline)
+
+        suite = self._suites.load(request.suite or agent.type)
+        suite_hash = self._suites.suite_hash(suite)
+        if not request.force:
+            reused = await self._reusable(version, baseline, suite_hash)
+            if reused is not None:
+                return reused
+
+        candidate_ref = RegistryService.ref(team_slug, agent_slug, number)
+        workflow = SuiteCompiler(suite).compile(
+            candidate_ref,
+            VersionSpec.model_validate(version.spec),
+            VersionSpec.model_validate(baseline.spec) if baseline else None,
+        )
+        run_request = RunRequest(workflow=workflow)
+        run_id = await self._runs.prepare(run_request)
+        async with self._database.session() as session, session.begin():
+            row = GateRunRow(
+                agent_version_id=version.id,
+                baseline_version_id=baseline.id if baseline else None,
+                suite=suite.ref,
+                suite_hash=suite_hash,
+                run_id=run_id,
+                verdict=None,
+                created_by=principal.user_id,
+                created_at=datetime.now(UTC),
+            )
+            session.add(row)
+            await session.flush()
+            AuditLog.add(
+                session,
+                principal.user_id,
+                "gate.run",
+                f"version:{candidate_ref}",
+                detail={"suite": suite.ref, "run_id": run_id},
+            )
+            record = await self._record(session, row)
+        self._runs.launch(run_id, run_request)
+        return record
+
+    async def finished(self, run_id: str, result: RunResult | None) -> None:
+        async with self._database.session() as session, session.begin():
+            row = await session.scalar(
+                select(GateRunRow).where(GateRunRow.run_id == run_id)
+            )
+            if row is None:
+                return  # an ordinary workflow run, not a gate
+            row.verdict = self.verdict_of(result)
+            logger.info("gate run %s: %s", row.id, row.verdict)
+
+    @classmethod
+    def verdict_of(cls, result: RunResult | None) -> str:
+        gate = result.nodes.get("gate") if result else None
+        if gate is None or gate.status is not NodeRunStatus.SUCCEEDED:
+            return cls.ERROR
+        verdict = gate.outputs["verdict"]
+        value = verdict["verdict"] if isinstance(verdict, dict) else verdict.verdict
+        return getattr(value, "value", value)
+
+    async def history(
+        self, principal: Principal, team_slug: str, agent_slug: str, number: int
+    ) -> list[GateRunRecord]:
+        self._policy.require(principal, "gate.read", team_slug)
+        async with self._database.session() as session:
+            team = await RegistryService.find_team(session, team_slug)
+            agent = await RegistryService.find_agent(session, team, agent_slug)
+            version = await RegistryService.find_version(session, agent, number)
+            rows = await session.scalars(
+                select(GateRunRow)
+                .where(GateRunRow.agent_version_id == version.id)
+                .order_by(GateRunRow.created_at.desc(), GateRunRow.id.desc())
+            )
+            return [await self._record(session, row) for row in rows]
+
+    async def get(self, principal: Principal, gate_id: int) -> GateRunRecord:
+        async with self._database.session() as session:
+            row = await session.get(GateRunRow, gate_id)
+            if row is None:
+                raise NotFoundError(f"gate run {gate_id} does not exist")
+            team = await self._team_of(session, row.agent_version_id)
+            self._policy.require(principal, "gate.read", team.slug)
+            return await self._record(session, row)
+
+    def suite_names(self) -> list[str]:
+        return self._suites.names()
+
+    async def _baseline(
+        self,
+        session: AsyncSession,
+        agent: AgentRow,
+        version: AgentVersionRow,
+        baseline: str | int | None,
+    ) -> AgentVersionRow | None:
+        if baseline is None:
+            return None
+        if baseline == "production":
+            row = await session.scalar(
+                select(AgentVersionRow).where(
+                    AgentVersionRow.agent_id == agent.id,
+                    AgentVersionRow.stage == Stage.PRODUCTION.value,
+                )
+            )
+            # No production yet, or the candidate is production: no baseline.
+            return row if row is not None and row.id != version.id else None
+        if isinstance(baseline, str) and not baseline.isdigit():
+            raise ConflictError(
+                f"baseline must be 'production', a version number or null, "
+                f"not '{baseline}'"
+            )
+        row = await RegistryService.find_version(session, agent, int(baseline))
+        if row.id == version.id:
+            raise ConflictError("a version cannot be its own baseline")
+        return row
+
+    async def _reusable(
+        self,
+        version: AgentVersionRow,
+        baseline: AgentVersionRow | None,
+        suite_hash: str,
+    ) -> GateRunRecord | None:
+        same_baseline = (
+            GateRunRow.baseline_version_id == baseline.id
+            if baseline is not None
+            else GateRunRow.baseline_version_id.is_(None)
+        )
+        async with self._database.session() as session:
+            row = await session.scalar(
+                select(GateRunRow)
+                .where(
+                    GateRunRow.agent_version_id == version.id,
+                    same_baseline,
+                    GateRunRow.suite_hash == suite_hash,
+                    GateRunRow.verdict.is_not(None),
+                    GateRunRow.verdict != self.ERROR,
+                )
+                .order_by(GateRunRow.created_at.desc(), GateRunRow.id.desc())
+                .limit(1)
+            )
+            if row is None:
+                return None
+            record = await self._record(session, row)
+            return record.model_copy(update={"reused": True})
+
+    @staticmethod
+    async def _team_of(session: AsyncSession, version_id: int) -> TeamRow:
+        return await session.scalar(
+            select(TeamRow)
+            .join(AgentRow, AgentRow.team_id == TeamRow.id)
+            .join(AgentVersionRow, AgentVersionRow.agent_id == AgentRow.id)
+            .where(AgentVersionRow.id == version_id)
+        )
+
+    async def _ref(self, session: AsyncSession, version_id: int | None) -> str | None:
+        if version_id is None:
+            return None
+        row = await session.execute(
+            select(TeamRow.slug, AgentRow.slug, AgentVersionRow.number)
+            .join(AgentRow, AgentRow.team_id == TeamRow.id)
+            .join(AgentVersionRow, AgentVersionRow.agent_id == AgentRow.id)
+            .where(AgentVersionRow.id == version_id)
+        )
+        team, agent, number = row.one()
+        return RegistryService.ref(team, agent, number)
+
+    async def _record(self, session: AsyncSession, row: GateRunRow) -> GateRunRecord:
+        creator = await session.get(UserRow, row.created_by) if row.created_by else None
+        return GateRunRecord(
+            id=row.id,
+            version=await self._ref(session, row.agent_version_id),
+            baseline=await self._ref(session, row.baseline_version_id),
+            suite=row.suite,
+            suite_hash=row.suite_hash,
+            run_id=row.run_id,
+            verdict=row.verdict,
+            created_by=creator.username if creator else None,
+            created_at=row.created_at,
+        )
