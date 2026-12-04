@@ -13,6 +13,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from llmops_studio.client.gateway import GatewayChatClient
 from llmops_studio.config.settings import StudioConfig
 from llmops_studio.db import Database, Migrator
 from llmops_studio.engine import NodeCatalog
@@ -37,7 +38,10 @@ class StudioApp:
         catalog: NodeCatalog | None = None,
     ) -> None:
         self.config = config or StudioConfig.from_env()
-        self.catalog = catalog or StudioCatalog.build()
+        self.chat_client = GatewayChatClient.from_env()
+        self.catalog = catalog or StudioCatalog.build(
+            {"chat_client": self.chat_client, "datasets_dir": self.config.datasets_dir}
+        )
         self.database = Database(self.config.database_url)
         store = RunStore(self.database)
         broker = InMemoryEventBroker()
@@ -98,6 +102,7 @@ class StudioApp:
             yield
         finally:
             await self.runs.stop()
+            await self.chat_client.close()
             await self.database.close()
 
     @staticmethod

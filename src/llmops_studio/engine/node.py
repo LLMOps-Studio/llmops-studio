@@ -1,6 +1,7 @@
 """The base class of every workflow node."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from typing import Any, ClassVar
 
 from pydantic import BaseModel
@@ -24,14 +25,23 @@ class Node(ABC):
     ``run`` receives one value per connected input port and returns one
     value per output port. Nodes do not see each other's state: data moves
     only on edges.
+
+    ``resources`` holds shared services that the catalog owner provides,
+    such as the gateway client. The engine does not look into it.
     """
 
     spec: ClassVar[NodeSpec]
     config_model: ClassVar[type[NodeConfig]] = NodeConfig
 
-    def __init__(self, node_id: str, config: NodeConfig) -> None:
+    def __init__(
+        self,
+        node_id: str,
+        config: NodeConfig,
+        resources: Mapping[str, Any] | None = None,
+    ) -> None:
         self.node_id = node_id
         self.config = config
+        self.resources: Mapping[str, Any] = resources or {}
 
     @abstractmethod
     async def run(

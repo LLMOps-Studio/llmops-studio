@@ -1,5 +1,6 @@
 """The catalog of node types that a workflow can use."""
 
+from collections.abc import Mapping
 from typing import Any
 
 from .errors import DuplicateNodeTypeError, UnknownNodeTypeError
@@ -7,8 +8,9 @@ from .node import Node
 
 
 class NodeCatalog:
-    def __init__(self) -> None:
+    def __init__(self, resources: Mapping[str, Any] | None = None) -> None:
         self._nodes: dict[str, type[Node]] = {}
+        self._resources: Mapping[str, Any] = resources or {}
 
     def register(self, node_class: type[Node]) -> type[Node]:
         node_type = node_class.spec.type
@@ -28,7 +30,9 @@ class NodeCatalog:
 
     def create(self, node_id: str, node_type: str, config: dict[str, Any]) -> Node:
         node_class = self.get(node_type)
-        return node_class(node_id, node_class.config_model.model_validate(config))
+        return node_class(
+            node_id, node_class.config_model.model_validate(config), self._resources
+        )
 
     def describe(self) -> list[dict[str, Any]]:
         """Specs with the config JSON Schema, sorted by category and type.

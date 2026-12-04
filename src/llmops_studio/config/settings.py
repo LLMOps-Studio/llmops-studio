@@ -10,12 +10,16 @@ class StudioConfig(BaseModel):
     # stack sets a PostgreSQL URL (postgresql+asyncpg://...).
     database_url: str = "sqlite+aiosqlite:///./studio.db"
     cors_origins: list[str] = ["http://localhost:5173", "http://localhost:3000"]
+    # Folder that dataset_loader reads from; paths outside it are refused.
+    datasets_dir: str = "datasets"
 
     @classmethod
     def from_env(cls) -> "StudioConfig":
         config = cls()
         if url := os.getenv("STUDIO_DATABASE_URL"):
             config.database_url = url
+        if datasets_dir := os.getenv("STUDIO_DATASETS_DIR"):
+            config.datasets_dir = datasets_dir
         if origins := os.getenv("CORS_ALLOWED_ORIGINS"):
             config.cors_origins = [
                 origin.strip() for origin in origins.split(",") if origin.strip()
