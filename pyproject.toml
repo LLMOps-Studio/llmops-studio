@@ -19,6 +19,7 @@ dependencies = [
   "asyncpg",
   "httpx",
   "jsonschema>=4.18",
+  "argon2-cffi>=23.1",
   "mlflow>=2.15,<3",
   "llmops-common",
   "promptops-lab",

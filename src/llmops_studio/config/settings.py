@@ -12,6 +12,11 @@ class StudioConfig(BaseModel):
     cors_origins: list[str] = ["http://localhost:5173", "http://localhost:3000"]
     # Folder that dataset_loader reads from; paths outside it are refused.
     datasets_dir: str = "datasets"
+    # True behind HTTPS: the browser then sends the cookies only over TLS.
+    cookie_secure: bool = False
+    # The first platform admin, created at start when no user exists.
+    admin_username: str | None = None
+    admin_password: str | None = None
 
     @classmethod
     def from_env(cls) -> "StudioConfig":
@@ -20,6 +25,13 @@ class StudioConfig(BaseModel):
             config.database_url = url
         if datasets_dir := os.getenv("STUDIO_DATASETS_DIR"):
             config.datasets_dir = datasets_dir
+        config.cookie_secure = os.getenv("STUDIO_COOKIE_SECURE", "").lower() in {
+            "1",
+            "true",
+            "yes",
+        }
+        config.admin_username = os.getenv("STUDIO_ADMIN_USERNAME") or None
+        config.admin_password = os.getenv("STUDIO_ADMIN_PASSWORD") or None
         if origins := os.getenv("CORS_ALLOWED_ORIGINS"):
             config.cors_origins = [
                 origin.strip() for origin in origins.split(",") if origin.strip()

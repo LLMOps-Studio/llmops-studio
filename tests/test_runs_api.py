@@ -3,10 +3,9 @@ import time
 import pytest
 from engine_fakes import FakeCatalog
 from fastapi.testclient import TestClient
+from studio_client import StudioTestClient
 
-from llmops_studio.config.settings import StudioConfig
 from llmops_studio.runs import RunEventStream
-from llmops_studio.server import StudioApp
 
 PIPELINE = {
     "name": "pipeline",
@@ -69,9 +68,7 @@ class RunPoller:
 
 @pytest.fixture
 def client(tmp_path):
-    config = StudioConfig(database_url=f"sqlite+aiosqlite:///{tmp_path / 'studio.db'}")
-    app = StudioApp(config=config, catalog=FakeCatalog.build()).build()
-    with TestClient(app) as test_client:
+    with StudioTestClient.admin(tmp_path, FakeCatalog.build()) as (test_client, _):
         yield test_client
 
 

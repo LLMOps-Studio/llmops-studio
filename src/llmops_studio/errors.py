@@ -11,10 +11,16 @@ class StudioError(Exception):
     status = 500
     code = "internal_error"
 
-    def __init__(self, message: str, details: list[Any] | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        details: list[Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         super().__init__(message)
         self.message = message
         self.details = details or []
+        self.headers = headers or {}
 
     def to_body(self) -> dict[str, Any]:
         return {
@@ -37,3 +43,45 @@ class RunNotFoundError(StudioError):
 class InvalidWorkflowError(StudioError):
     status = 422
     code = "invalid_workflow"
+
+
+class NotFoundError(StudioError):
+    status = 404
+    code = "not_found"
+
+
+class ConflictError(StudioError):
+    status = 409
+    code = "conflict"
+
+
+class UnauthenticatedError(StudioError):
+    status = 401
+    code = "unauthenticated"
+
+    def __init__(self, message: str = "sign in or send an API key") -> None:
+        super().__init__(message, headers={"WWW-Authenticate": "Bearer"})
+
+
+class ForbiddenError(StudioError):
+    status = 403
+    code = "forbidden"
+
+
+class CsrfError(StudioError):
+    status = 403
+    code = "csrf_failed"
+
+    def __init__(self) -> None:
+        super().__init__("missing or wrong X-CSRF-Token header")
+
+
+class TooManyAttemptsError(StudioError):
+    status = 429
+    code = "too_many_attempts"
+
+    def __init__(self, retry_after_s: int) -> None:
+        super().__init__(
+            f"too many sign-in attempts; try again in {retry_after_s} s",
+            headers={"Retry-After": str(retry_after_s)},
+        )

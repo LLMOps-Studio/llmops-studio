@@ -13,13 +13,21 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from llmops_studio.audit import AuditLog
+from llmops_studio.auth import AccessPolicy, Authenticator, AuthService
 from llmops_studio.client.gateway import GatewayChatClient
 from llmops_studio.config.settings import StudioConfig
 from llmops_studio.db import Database, Migrator
 from llmops_studio.engine import NodeCatalog
 from llmops_studio.errors import StudioError
 from llmops_studio.nodes import StudioCatalog
-from llmops_studio.routes import NodeRoutes, RunRoutes, SystemRoutes
+from llmops_studio.routes import (
+    AdminRoutes,
+    AuthRoutes,
+    NodeRoutes,
+    RunRoutes,
+    SystemRoutes,
+)
 from llmops_studio.runs import (
     InMemoryEventBroker,
     RunEventStream,
@@ -43,6 +51,10 @@ class StudioApp:
             {"chat_client": self.chat_client, "datasets_dir": self.config.datasets_dir}
         )
         self.database = Database(self.config.database_url)
+        self.audit = AuditLog(self.database)
+        self.auth = AuthService(self.database, self.audit)
+        self.policy = AccessPolicy.load()
+        self.authenticator = Authenticator(self.auth, self.config.cookie_secure)
         store = RunStore(self.database)
         broker = InMemoryEventBroker()
         self.runs = RunService(self.catalog, store, broker)
@@ -75,8 +87,10 @@ class StudioApp:
             legacy_node_types = self._include_legacy(app)
         for routes in (
             SystemRoutes(),
-            NodeRoutes(self.catalog, legacy_node_types),
-            RunRoutes(self.runs, self.stream),
+            AuthRoutes(self.auth, self.authenticator, self.policy),
+            AdminRoutes(self.auth, self.audit, self.authenticator, self.policy),
+            NodeRoutes(self.catalog, self.authenticator, legacy_node_types),
+            RunRoutes(self.runs, self.stream, self.authenticator, self.policy),
         ):
             app.include_router(routes.router)
         return app
@@ -98,6 +112,10 @@ class StudioApp:
     async def _lifespan(self, _: FastAPI) -> AsyncIterator[None]:
         # Alembic runs its own event loop, so it runs in a thread.
         await asyncio.to_thread(Migrator(self.config.database_url).upgrade)
+        if self.config.admin_username and self.config.admin_password:
+            await self.auth.ensure_admin(
+                self.config.admin_username, self.config.admin_password
+            )
         try:
             yield
         finally:
@@ -108,4 +126,6 @@ class StudioApp:
     @staticmethod
     async def _studio_error(_: Request, exc: Exception) -> JSONResponse:
         assert isinstance(exc, StudioError)
-        return JSONResponse(status_code=exc.status, content=exc.to_body())
+        return JSONResponse(
+            status_code=exc.status, content=exc.to_body(), headers=exc.headers
+        )

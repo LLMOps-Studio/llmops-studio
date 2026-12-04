@@ -1,8 +1,9 @@
 """Workflow runs: ``/api/v1/runs``."""
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 
+from llmops_studio.auth import AccessPolicy, Authenticator
 from llmops_studio.runs import (
     RunAccepted,
     RunEventStream,
@@ -14,9 +15,17 @@ from llmops_studio.runs import (
 
 
 class RunRoutes:
-    def __init__(self, service: RunService, stream: RunEventStream) -> None:
+    def __init__(
+        self,
+        service: RunService,
+        stream: RunEventStream,
+        authenticator: Authenticator,
+        policy: AccessPolicy,
+    ) -> None:
         self._service = service
         self._stream = stream
+        self._auth = authenticator
+        self._policy = policy
         self.router = APIRouter(prefix="/api/v1/runs", tags=["runs"])
         self.router.add_api_route(
             "",
@@ -38,24 +47,33 @@ class RunRoutes:
             response_class=StreamingResponse,
         )
 
-    async def start_run(self, request: RunRequest) -> RunAccepted:
+    async def start_run(self, body: RunRequest, request: Request) -> RunAccepted:
         """Validate and start a run. The run continues after the response."""
-        return await self._service.start(request)
+        await self._require(request, "run.create")
+        return await self._service.start(body)
 
     async def list_runs(
-        self, limit: int = Query(default=50, ge=1, le=500)
+        self, request: Request, limit: int = Query(default=50, ge=1, le=500)
     ) -> list[RunSummary]:
+        await self._require(request, "run.read")
         return await self._service.list(limit)
 
-    async def get_run(self, run_id: str) -> RunRecord:
+    async def get_run(self, run_id: str, request: Request) -> RunRecord:
+        await self._require(request, "run.read")
         return await self._service.get(run_id)
 
-    async def stream_events(self, run_id: str) -> StreamingResponse:
+    async def stream_events(self, run_id: str, request: Request) -> StreamingResponse:
         """Live progress as server-sent events (snapshot, node events,
         run_finished)."""
+        await self._require(request, "run.read")
         await self._service.get(run_id)  # 404 before the stream starts
         return StreamingResponse(
             self._stream.events(run_id),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
+
+    async def _require(self, request: Request, permission: str) -> None:
+        # Workflow runs are not bound to a team yet: the permission in any
+        # team is enough. Gate runs of an agent check its team.
+        self._policy.require(await self._auth.principal(request), permission)
