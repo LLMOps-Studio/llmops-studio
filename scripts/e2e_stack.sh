@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Starts a mock gateway and studio-core on this machine, then creates a
 # team, two agents and an API key for the end-to-end gate test.
+# With STUDIO_EXECUTOR=celery (and VALKEY_URL) it also starts a Celery
+# worker, and the runs execute there.
 # Writes STUDIO_URL and STUDIO_API_KEY to $GITHUB_ENV when it is set.
 set -euo pipefail
 
@@ -16,14 +18,19 @@ GATEWAY_CONFIG="$here/ci/gateway-mock.yaml" MOCK_SEED=7 \
   llmops-gateway serve --port "$gateway_port" >"$workdir/gateway.log" 2>&1 &
 echo $! >"$workdir/gateway.pid"
 
+export GATEWAY_URL="http://127.0.0.1:${gateway_port}"
+export STUDIO_DATABASE_URL="sqlite+aiosqlite:///${workdir}/studio.db"
 (
   cd "$here"
-  GATEWAY_URL="http://127.0.0.1:${gateway_port}" \
-  STUDIO_DATABASE_URL="sqlite+aiosqlite:///${workdir}/studio.db" \
   STUDIO_ADMIN_USERNAME=admin STUDIO_ADMIN_PASSWORD="$admin_password" \
     python -m uvicorn llmops_studio.app:app --port "$studio_port" \
     >"$workdir/studio.log" 2>&1 &
   echo $! >"$workdir/studio.pid"
+  if [ "${STUDIO_EXECUTOR:-inline}" = celery ]; then
+    celery -A llmops_studio.worker.app worker -Q runs --concurrency 2 \
+      --loglevel INFO >"$workdir/worker.log" 2>&1 &
+    echo $! >"$workdir/worker.pid"
+  fi
 )
 
 for url in "http://127.0.0.1:${gateway_port}/health" "$studio/health"; do

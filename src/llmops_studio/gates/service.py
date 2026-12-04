@@ -18,8 +18,8 @@ from llmops_studio.db.tables import (
     UserRow,
 )
 from llmops_studio.engine import NodeRunStatus, RunResult
-from llmops_studio.errors import ConflictError, NotFoundError
-from llmops_studio.runs import RunFinisher, RunRequest, RunService
+from llmops_studio.errors import ConflictError, NotFoundError, StudioError
+from llmops_studio.runs import RunFinisher, RunRequest, RunRunner, RunService
 
 from .models import GateRequest, GateRunRecord
 from .suites import SuiteCompiler, SuiteStore
@@ -44,12 +44,13 @@ class GateService(RunFinisher):
         policy: AccessPolicy,
         suites: SuiteStore,
         runs: RunService,
+        runner: RunRunner,
     ) -> None:
         self._database = database
         self._policy = policy
         self._suites = suites
         self._runs = runs
-        runs.add_finisher(self)
+        runner.add_finisher(self)
 
     async def start(
         self,
@@ -79,8 +80,7 @@ class GateService(RunFinisher):
             VersionSpec.model_validate(version.spec),
             VersionSpec.model_validate(baseline.spec) if baseline else None,
         )
-        run_request = RunRequest(workflow=workflow)
-        run_id = await self._runs.prepare(run_request)
+        run_id = await self._runs.prepare(RunRequest(workflow=workflow))
         async with self._database.session() as session, session.begin():
             row = GateRunRow(
                 agent_version_id=version.id,
@@ -102,7 +102,7 @@ class GateService(RunFinisher):
                 detail={"suite": suite.ref, "run_id": run_id},
             )
             record = await self._record(session, row)
-        self._runs.launch(run_id, run_request)
+        self._runs.launch(run_id)
         return record
 
     async def finished(self, run_id: str, result: RunResult | None) -> None:
@@ -147,6 +147,40 @@ class GateService(RunFinisher):
             team = await self._team_of(session, row.agent_version_id)
             self._policy.require(principal, "gate.read", team.slug)
             return await self._record(session, row)
+
+    async def nightly(self) -> list[GateRunRecord]:
+        """Gate each production version again, with fresh model calls.
+
+        The version did not change, but the model behind a provider name
+        can change without notice. A nightly FAIL of a production version
+        is drift, not a code change.
+        """
+        principal = Principal.system()
+        async with self._database.session() as session:
+            rows = await session.execute(
+                select(
+                    TeamRow.slug, AgentRow.slug, AgentRow.type, AgentVersionRow.number
+                )
+                .join(AgentRow, AgentRow.team_id == TeamRow.id)
+                .join(AgentVersionRow, AgentVersionRow.agent_id == AgentRow.id)
+                .where(AgentVersionRow.stage == Stage.PRODUCTION.value)
+                .order_by(TeamRow.slug, AgentRow.slug)
+            )
+            production = rows.tuples().all()
+        suites = set(self._suites.names())
+        started = []
+        for team, agent, agent_type, number in production:
+            if agent_type not in suites:
+                logger.info("nightly: no suite for %s/%s (%s)", team, agent, agent_type)
+                continue
+            request = GateRequest(suite=agent_type, baseline=None, force=True)
+            try:
+                started.append(
+                    await self.start(principal, team, agent, number, request)
+                )
+            except StudioError as error:
+                logger.warning("nightly: %s/%s@v%d: %s", team, agent, number, error)
+        return started
 
     def suite_names(self) -> list[str]:
         return self._suites.names()

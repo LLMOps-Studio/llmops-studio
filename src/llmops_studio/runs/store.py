@@ -97,6 +97,13 @@ class RunStore:
             run.finished_at = datetime.now(UTC)
             run.error = message
 
+    async def unfinished(self) -> list[str]:
+        async with self._database.session() as session:
+            rows = await session.scalars(
+                select(RunRow.id).where(RunRow.status == RunStatus.RUNNING.value)
+            )
+            return list(rows)
+
     async def get(self, run_id: str) -> RunRecord:
         async with self._database.session() as session:
             run = await session.get(RunRow, run_id)

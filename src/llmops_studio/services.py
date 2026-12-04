@@ -1,0 +1,77 @@
+"""The parts of studio-core, built once from the settings.
+
+studio-core (``StudioApp``) and the Celery worker build the same parts, so
+a run executes with the same catalog, store, finishers and events in both.
+"""
+
+from llmops_studio.agents import RegistryService
+from llmops_studio.audit import AuditLog
+from llmops_studio.auth import AccessPolicy, AuthService
+from llmops_studio.client.gateway import GatewayChatClient
+from llmops_studio.config.settings import StudioConfig
+from llmops_studio.db import Database
+from llmops_studio.engine import NodeCatalog
+from llmops_studio.gates import GateService, SuiteStore
+from llmops_studio.nodes import StudioCatalog
+from llmops_studio.runs import (
+    CeleryLauncher,
+    InlineLauncher,
+    InMemoryEventBroker,
+    RunEventBroker,
+    RunLauncher,
+    RunRunner,
+    RunService,
+    RunStore,
+    ValkeyEventBroker,
+)
+
+
+class StudioServices:
+    def __init__(
+        self,
+        config: StudioConfig | None = None,
+        catalog: NodeCatalog | None = None,
+    ) -> None:
+        self.config = config or StudioConfig.from_env()
+        self.chat_client = GatewayChatClient.from_env()
+        self.catalog = catalog or StudioCatalog.build(
+            {"chat_client": self.chat_client, "datasets_dir": self.config.datasets_dir}
+        )
+        self.database = Database(self.config.database_url)
+        self.audit = AuditLog(self.database)
+        self.auth = AuthService(self.database, self.audit)
+        self.policy = AccessPolicy.load()
+        self.registry = RegistryService(self.database, self.policy)
+        self.store = RunStore(self.database)
+        self.broker = self._broker()
+        self.runner = RunRunner(self.catalog, self.store, self.broker)
+        self.runs = RunService(self.catalog, self.store, self._launcher())
+        self.gates = GateService(
+            self.database,
+            self.policy,
+            SuiteStore(self.config.suites_dir, self.config.datasets_dir),
+            self.runs,
+            self.runner,
+        )
+
+    @property
+    def inline(self) -> bool:
+        return self.config.executor == "inline"
+
+    async def close(self) -> None:
+        await self.runs.stop()
+        await self.chat_client.close()
+        await self.broker.close()
+        await self.database.close()
+
+    def _broker(self) -> RunEventBroker:
+        if self.inline:
+            return InMemoryEventBroker()
+        return ValkeyEventBroker.from_url(self.config.valkey_url)
+
+    def _launcher(self) -> RunLauncher:
+        if self.inline:
+            return InlineLauncher(self.runner)
+        from llmops_studio.worker.celery_app import StudioCelery
+
+        return CeleryLauncher(StudioCelery.create(self.config))

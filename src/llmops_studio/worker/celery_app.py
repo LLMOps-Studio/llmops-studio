@@ -1,0 +1,36 @@
+"""The Celery application of studio-core: queue, tasks and schedule."""
+
+from celery import Celery
+from celery.schedules import crontab
+
+from llmops_studio.config.settings import StudioConfig
+from llmops_studio.runs import CeleryLauncher
+
+
+class StudioCelery:
+    NIGHTLY_TASK = "studio.nightly_gates"
+
+    @classmethod
+    def create(cls, config: StudioConfig) -> Celery:
+        """A Celery app on Valkey. studio-core uses it only to send tasks;
+        the worker also registers the tasks (``llmops_studio.worker.app``)."""
+        app = Celery("studio", broker=config.valkey_url)
+        app.conf.update(
+            task_serializer="json",
+            accept_content=["json"],
+            # A gate run is long: a worker takes one task at a time, so
+            # queued runs go to free workers.
+            worker_prefetch_multiplier=1,
+            task_ignore_result=True,
+            timezone="UTC",
+            broker_connection_retry_on_startup=True,
+            task_routes={CeleryLauncher.TASK: {"queue": "runs"}},
+            beat_schedule={
+                "nightly-gates": {
+                    "task": cls.NIGHTLY_TASK,
+                    "schedule": crontab(minute=0, hour=config.nightly_hour_utc),
+                    "options": {"queue": "runs"},
+                }
+            },
+        )
+        return app

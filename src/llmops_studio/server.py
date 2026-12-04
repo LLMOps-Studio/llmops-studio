@@ -6,6 +6,7 @@ instance that uvicorn serves.
 """
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -13,16 +14,11 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from llmops_studio.agents import RegistryService
-from llmops_studio.audit import AuditLog
-from llmops_studio.auth import AccessPolicy, Authenticator, AuthService
-from llmops_studio.client.gateway import GatewayChatClient
+from llmops_studio.auth import Authenticator
 from llmops_studio.config.settings import StudioConfig
-from llmops_studio.db import Database, Migrator
+from llmops_studio.db import Migrator
 from llmops_studio.engine import NodeCatalog
 from llmops_studio.errors import StudioError
-from llmops_studio.gates import GateService, SuiteStore
-from llmops_studio.nodes import StudioCatalog
 from llmops_studio.routes import (
     AdminRoutes,
     AgentRoutes,
@@ -32,15 +28,15 @@ from llmops_studio.routes import (
     RunRoutes,
     SystemRoutes,
 )
-from llmops_studio.runs import (
-    InMemoryEventBroker,
-    RunEventStream,
-    RunService,
-    RunStore,
-)
+from llmops_studio.runs import RunEventStream
+from llmops_studio.services import StudioServices
+
+logger = logging.getLogger(__name__)
 
 
-class StudioApp:
+class StudioApp(StudioServices):
+    """The parts of studio-core with the HTTP API on top."""
+
     TITLE = "LLMOps Studio API"
     VERSION = "1.0.0"
 
@@ -49,27 +45,9 @@ class StudioApp:
         config: StudioConfig | None = None,
         catalog: NodeCatalog | None = None,
     ) -> None:
-        self.config = config or StudioConfig.from_env()
-        self.chat_client = GatewayChatClient.from_env()
-        self.catalog = catalog or StudioCatalog.build(
-            {"chat_client": self.chat_client, "datasets_dir": self.config.datasets_dir}
-        )
-        self.database = Database(self.config.database_url)
-        self.audit = AuditLog(self.database)
-        self.auth = AuthService(self.database, self.audit)
-        self.policy = AccessPolicy.load()
+        super().__init__(config, catalog)
         self.authenticator = Authenticator(self.auth, self.config.cookie_secure)
-        self.registry = RegistryService(self.database, self.policy)
-        store = RunStore(self.database)
-        broker = InMemoryEventBroker()
-        self.runs = RunService(self.catalog, store, broker)
-        self.stream = RunEventStream(broker, store)
-        self.gates = GateService(
-            self.database,
-            self.policy,
-            SuiteStore(self.config.suites_dir, self.config.datasets_dir),
-            self.runs,
-        )
+        self.stream = RunEventStream(self.broker, self.store)
 
     @classmethod
     def create(cls) -> FastAPI:
@@ -129,12 +107,15 @@ class StudioApp:
             await self.auth.ensure_admin(
                 self.config.admin_username, self.config.admin_password
             )
+        if self.inline:
+            # Inline runs end with the process that executed them.
+            closed = await self.runner.recover("studio-core stopped during the run")
+            if closed:
+                logger.warning("closed %d run(s) left by the last process", closed)
         try:
             yield
         finally:
-            await self.runs.stop()
-            await self.chat_client.close()
-            await self.database.close()
+            await self.close()
 
     @staticmethod
     async def _studio_error(_: Request, exc: Exception) -> JSONResponse:

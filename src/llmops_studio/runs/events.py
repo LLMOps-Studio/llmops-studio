@@ -1,15 +1,20 @@
 """Delivery of run events to live subscribers (the SSE endpoint).
 
 The in-memory broker serves runs that execute in the studio-core process.
-When runs move to Celery workers, a Valkey pub/sub broker with the same
-interface carries the events from the workers to studio-core.
+With Celery workers, the Valkey broker carries the events from the
+workers to studio-core.
 """
 
 import asyncio
+import contextlib
+import logging
 from abc import ABC, abstractmethod
 from collections import defaultdict
+from typing import Any
 
 from llmops_studio.engine import RunEvent, RunObserver
+
+logger = logging.getLogger(__name__)
 
 
 class Subscription:
@@ -37,6 +42,9 @@ class Subscription:
 class RunEventBroker(ABC):
     @abstractmethod
     async def publish(self, event: RunEvent) -> None: ...
+
+    async def close(self) -> None:
+        """Release connections."""
 
     @abstractmethod
     def subscribe(self, run_id: str) -> Subscription: ...
@@ -81,3 +89,58 @@ class BrokerObserver(RunObserver):
     async def on_event(self, event: RunEvent) -> None:
         if event.kind != "run_finished":
             await self._broker.publish(event)
+
+
+class ValkeyEventBroker(InMemoryEventBroker):
+    """Carries run events between processes with Valkey pub/sub.
+
+    Workers publish to ``studio:run:<id>``. studio-core holds one pattern
+    subscription and passes each message to its local subscriptions, so
+    one connection serves any number of SSE streams. Pub/sub keeps no
+    history; the stream starts with a snapshot from the database, so a
+    late subscriber misses nothing that matters.
+    """
+
+    PREFIX = "studio:run:"
+
+    def __init__(self, client: Any) -> None:
+        super().__init__()
+        self._client = client
+        self._listener: asyncio.Task[None] | None = None
+
+    @classmethod
+    def from_url(cls, url: str) -> "ValkeyEventBroker":
+        from redis.asyncio import Redis
+
+        return cls(Redis.from_url(url))
+
+    async def publish(self, event: RunEvent) -> None:
+        await self._client.publish(self.PREFIX + event.run_id, event.model_dump_json())
+
+    def subscribe(self, run_id: str) -> Subscription:
+        if self._listener is None or self._listener.done():
+            self._listener = asyncio.create_task(self._listen())
+        return super().subscribe(run_id)
+
+    async def close(self) -> None:
+        if self._listener is not None:
+            self._listener.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._listener
+        await self._client.aclose()
+
+    async def _listen(self) -> None:
+        pubsub = self._client.pubsub()
+        await pubsub.psubscribe(self.PREFIX + "*")
+        try:
+            async for message in pubsub.listen():
+                if message.get("type") != "pmessage":
+                    continue
+                try:
+                    event = RunEvent.model_validate_json(message["data"])
+                except ValueError:
+                    logger.warning("dropped a malformed run event")
+                    continue
+                await super().publish(event)
+        finally:
+            await pubsub.aclose()

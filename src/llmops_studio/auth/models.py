@@ -13,9 +13,10 @@ class Role(str, Enum):
 
 
 class Principal(BaseModel):
-    """The signed-in user of one request."""
+    """The signed-in user of one request, or the system scheduler."""
 
-    user_id: int
+    # None only for the system principal of scheduled jobs.
+    user_id: int | None
     username: str
     display_name: str
     is_admin: bool
@@ -24,6 +25,18 @@ class Principal(BaseModel):
     # "session" (browser cookie) or "api_key" (bearer)
     via: str
     csrf_token: str | None = None
+
+    @classmethod
+    def system(cls) -> "Principal":
+        """Scheduled jobs (nightly gates). Audit entries have no actor."""
+        return cls(
+            user_id=None,
+            username="system",
+            display_name="System scheduler",
+            is_admin=True,
+            roles={},
+            via="system",
+        )
 
 
 class LoginRequest(BaseModel):

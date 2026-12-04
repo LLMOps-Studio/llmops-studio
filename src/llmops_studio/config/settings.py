@@ -1,6 +1,7 @@
 """Settings of studio-core, read from the environment."""
 
 import os
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -18,6 +19,12 @@ class StudioConfig(BaseModel):
     # The first platform admin, created at start when no user exists.
     admin_username: str | None = None
     admin_password: str | None = None
+    # inline: runs execute in the API process (development, tests).
+    # celery: runs go to the Celery workers through Valkey (platform).
+    executor: Literal["inline", "celery"] = "inline"
+    valkey_url: str = "redis://localhost:6379/0"
+    # Hour (UTC) of the nightly gate runs of production versions.
+    nightly_hour_utc: int = 2
 
     @classmethod
     def from_env(cls) -> "StudioConfig":
@@ -34,8 +41,13 @@ class StudioConfig(BaseModel):
         }
         config.admin_username = os.getenv("STUDIO_ADMIN_USERNAME") or None
         config.admin_password = os.getenv("STUDIO_ADMIN_PASSWORD") or None
+        if executor := os.getenv("STUDIO_EXECUTOR"):
+            config.executor = executor  # type: ignore[assignment]
+        config.valkey_url = os.getenv("VALKEY_URL", config.valkey_url)
+        if hour := os.getenv("STUDIO_NIGHTLY_HOUR_UTC"):
+            config.nightly_hour_utc = int(hour)
         if origins := os.getenv("CORS_ALLOWED_ORIGINS"):
             config.cors_origins = [
                 origin.strip() for origin in origins.split(",") if origin.strip()
             ]
-        return config
+        return cls.model_validate(config.model_dump())
