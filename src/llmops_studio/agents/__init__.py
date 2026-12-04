@@ -1,0 +1,33 @@
+"""The agent registry: teams, members, agents and immutable versions."""
+
+from .models import (
+    AgentCreate,
+    AgentRecord,
+    AgentType,
+    MemberSet,
+    PromptSpec,
+    Stage,
+    StageChange,
+    TeamCreate,
+    TeamRecord,
+    VersionCreated,
+    VersionRecord,
+    VersionSpec,
+)
+from .service import RegistryService
+
+__all__ = [
+    "AgentCreate",
+    "AgentRecord",
+    "AgentType",
+    "MemberSet",
+    "PromptSpec",
+    "RegistryService",
+    "Stage",
+    "StageChange",
+    "TeamCreate",
+    "TeamRecord",
+    "VersionCreated",
+    "VersionRecord",
+    "VersionSpec",
+]

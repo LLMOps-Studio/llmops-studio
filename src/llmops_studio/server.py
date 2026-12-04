@@ -13,6 +13,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from llmops_studio.agents import RegistryService
 from llmops_studio.audit import AuditLog
 from llmops_studio.auth import AccessPolicy, Authenticator, AuthService
 from llmops_studio.client.gateway import GatewayChatClient
@@ -23,6 +24,7 @@ from llmops_studio.errors import StudioError
 from llmops_studio.nodes import StudioCatalog
 from llmops_studio.routes import (
     AdminRoutes,
+    AgentRoutes,
     AuthRoutes,
     NodeRoutes,
     RunRoutes,
@@ -55,6 +57,7 @@ class StudioApp:
         self.auth = AuthService(self.database, self.audit)
         self.policy = AccessPolicy.load()
         self.authenticator = Authenticator(self.auth, self.config.cookie_secure)
+        self.registry = RegistryService(self.database, self.policy)
         store = RunStore(self.database)
         broker = InMemoryEventBroker()
         self.runs = RunService(self.catalog, store, broker)
@@ -89,6 +92,7 @@ class StudioApp:
             SystemRoutes(),
             AuthRoutes(self.auth, self.authenticator, self.policy),
             AdminRoutes(self.auth, self.audit, self.authenticator, self.policy),
+            AgentRoutes(self.registry, self.authenticator),
             NodeRoutes(self.catalog, self.authenticator, legacy_node_types),
             RunRoutes(self.runs, self.stream, self.authenticator, self.policy),
         ):
