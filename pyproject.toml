@@ -24,6 +24,17 @@ dependencies = [
   "redis>=5.0",
   "mlflow>=2.15,<3",
   "llmops-common",
+]
+
+[project.scripts]
+llmops = "llmops_studio.cli.main:Cli.entry"
+
+[project.optional-dependencies]
+# The routes of the old engine (/run-dag, /projects, /dashboard) import
+# every lab. They move to the new engine in phase C; until then, the full
+# app needs this extra. The labs and llmops-common are not on PyPI:
+# install them from their checkouts first (see CI and the platform image).
+labs = [
   "promptops-lab",
   "memory-lab",
   "rag-benchmark-lab",
@@ -40,11 +51,6 @@ dependencies = [
   # sentry_sdk.init(profiles_sample_rate=...), which sentry-sdk 3 rejects.
   "sentry-sdk<3",
 ]
-
-[project.scripts]
-llmops = "llmops_studio.cli.main:Cli.entry"
-
-[project.optional-dependencies]
 dev = [
   "pytest",
   "fakeredis>=2.23",

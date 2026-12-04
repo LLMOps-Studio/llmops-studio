@@ -93,7 +93,7 @@ jobs:
           pip install -e ./schema-lab-src
 
       - name: Install llmops-studio + dev dependencies
-        run: pip install -e ".[dev]"
+        run: pip install -e ".[dev,labs]"
 
       - name: Lint (ruff)
         run: ruff check src/ tests/
