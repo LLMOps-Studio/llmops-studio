@@ -125,7 +125,11 @@ class Cli:
             f"gate run {gate['id']}"
             + (" (reused result)" if gate.get("reused") else "")
         )
-        return f"{header}\n\n{outcome.report_markdown}".rstrip()
+        # The CLI header replaces the report's own first heading.
+        lines = outcome.report_markdown.splitlines()
+        if lines and lines[0].startswith("## "):
+            lines = lines[1:]
+        return f"{header}\n\n" + "\n".join(lines).strip()
 
     @classmethod
     def entry(cls) -> None:

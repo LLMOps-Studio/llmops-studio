@@ -21,6 +21,7 @@ env:
   RAG_BENCHMARK_LAB_REPO: LLMOps-Studio/rag-benchmark-lab
   REVIEW_LAB_REPO: LLMOps-Studio/review-lab
   SCHEMA_LAB_REPO: LLMOps-Studio/schema-lab
+  GATEWAY_REPO: LLMOps-Studio/llmops-gateway
 
 jobs:
   lint-and-test:
@@ -109,3 +110,49 @@ jobs:
       # cache'lenmiş response fixture'ları kullan, gerçek LLM çağrısı yapma.
       - name: Run unit tests
         run: pytest tests/ -v --tb=short
+
+      # End to end: the release gate action against a real studio-core and
+      # a gateway with the mock provider (no GPU, no network, no cost).
+      - name: Checkout llmops-gateway
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.GATEWAY_REPO }}
+          path: llmops-gateway-src
+
+      - name: Install llmops-gateway
+        run: pip install -e ./llmops-gateway-src
+
+      - name: Start mock gateway and studio-core
+        run: scripts/e2e_stack.sh
+        env:
+          E2E_DIR: ${{ runner.temp }}/e2e
+
+      - name: Gate a good agent (expect PASS)
+        uses: ./
+        with:
+          target: support/faq-bot
+          spec: examples/agents/faq-bot.yaml
+          studio-url: ${{ env.STUDIO_URL }}
+          api-key: ${{ env.STUDIO_API_KEY }}
+          timeout: "300"
+
+      - name: Gate an agent that cannot answer (expect FAIL)
+        id: refund
+        uses: ./
+        with:
+          target: support/refund-bot
+          spec: examples/agents/refund-bot.yaml
+          studio-url: ${{ env.STUDIO_URL }}
+          api-key: ${{ env.STUDIO_API_KEY }}
+          timeout: "300"
+          fail-on-block: "false"
+
+      - name: Check the blocked verdict
+        if: steps.refund.outputs.verdict != 'FAIL' || steps.refund.outputs.exit-code != '1'
+        run: |
+          echo "expected FAIL/1, got ${{ steps.refund.outputs.verdict }}/${{ steps.refund.outputs.exit-code }}"
+          exit 1
+
+      - name: Show service logs
+        if: failure()
+        run: cat "${{ runner.temp }}"/e2e/*.log || true

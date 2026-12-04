@@ -1,0 +1,17 @@
+# Gateway for the end-to-end gate test in CI: only the mock provider, so
+# the test needs no GPU, no network and no API key, and costs nothing.
+providers:
+  mock:
+    kind: mock
+    local: true
+    latency_ms: {p50: 20, p95: 60}
+models:
+  mock: {provider: mock}
+default_provider: mock
+egress:
+  mode: local-only
+limits:
+  # A gate run sends one request per dataset item and rerun.
+  default_rpm: 10000
+  default_daily_tokens: 10000000
+require_auth: false

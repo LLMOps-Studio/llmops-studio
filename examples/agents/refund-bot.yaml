@@ -1,0 +1,9 @@
+model: mock
+prompt:
+  name: refund-decision
+  version: "1"
+  system: "Policy: full refund within 14 days and at most 500 API calls. Answer yes or no."
+  template: "{question}"
+params:
+  temperature: 0
+  max_tokens: 8
