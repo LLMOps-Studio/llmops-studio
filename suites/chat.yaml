@@ -1,0 +1,15 @@
+# Gate profile for conversational agents with a policy decision.
+name: chat
+version: "1"
+description: Refund questions under a fixed policy. Answer yes or no, the same way each time.
+dataset:
+  path: suites/chat.jsonl
+  expected_field: label
+  fields: [question]
+scorer: {name: label_set, labels: ["yes", "no"]}
+reruns: 2
+checks:
+  match: {min_ci_lower: 0.70}
+  determinism: {min_ci_lower: 0.80}
+  latency: {p95_max_s: 10}
+  vs_baseline: {alpha: 0.05}

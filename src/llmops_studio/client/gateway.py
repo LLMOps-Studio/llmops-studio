@@ -1,0 +1,71 @@
+"""Chat calls through llmops-gateway (OpenAI-compatible API)."""
+
+import os
+import time
+
+import httpx
+from llmops_common.client.auth import GatewayAuth
+
+from .models import ChatMessage, ChatReply
+
+
+class GatewayChatClient:
+    """Sends one chat completion per call and measures its latency.
+
+    Every model call of a workflow goes through the gateway: it applies the
+    API key, rate limits, token caps and the egress policy.
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str | None = None,
+        timeout_s: float = 120.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._client = httpx.AsyncClient(
+            base_url=base_url.rstrip("/"),
+            headers=GatewayAuth.headers(api_key),
+            timeout=timeout_s,
+            transport=transport,
+        )
+
+    @classmethod
+    def from_env(cls) -> "GatewayChatClient":
+        # The platform sets OLLAMA_HOST to the gateway for every service.
+        base_url = os.getenv("GATEWAY_URL") or os.getenv(
+            "OLLAMA_HOST", "http://localhost:8080"
+        )
+        return cls(base_url)
+
+    async def chat(
+        self,
+        model: str,
+        messages: list[ChatMessage],
+        temperature: float,
+        max_tokens: int,
+    ) -> ChatReply:
+        started = time.perf_counter()
+        response = await self._client.post(
+            "/v1/chat/completions",
+            json={
+                "model": model,
+                "messages": [message.model_dump() for message in messages],
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "stream": False,
+            },
+        )
+        latency_s = time.perf_counter() - started
+        response.raise_for_status()
+        body = response.json()
+        usage = body.get("usage") or {}
+        return ChatReply(
+            output=body["choices"][0]["message"]["content"] or "",
+            latency_s=latency_s,
+            prompt_tokens=usage.get("prompt_tokens"),
+            completion_tokens=usage.get("completion_tokens"),
+        )
+
+    async def close(self) -> None:
+        await self._client.aclose()

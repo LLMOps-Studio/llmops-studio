@@ -1,0 +1,53 @@
+"""A test client of studio-core with a signed-in platform admin."""
+
+import shutil
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from llmops_studio.config.settings import StudioConfig
+from llmops_studio.engine import NodeCatalog
+from llmops_studio.server import StudioApp
+
+
+class StudioTestClient:
+    # Memory-backed folder when the host has one: SQLite commits on some
+    # disks (WSL) take ~0.4 s each, which makes the API tests very slow.
+    FAST_DIR = Path("/dev/shm")
+    ADMIN = "admin"
+    ADMIN_PASSWORD = "admin-password-for-tests"
+
+    @classmethod
+    @contextmanager
+    def admin(cls, folder: Path, catalog: NodeCatalog | None = None, **settings):
+        """Yield (client, studio); the client is signed in as the admin and
+        sends the CSRF header on every request. ``settings`` override
+        fields of StudioConfig."""
+        scratch = None
+        if cls.FAST_DIR.is_dir():
+            scratch = Path(tempfile.mkdtemp(dir=cls.FAST_DIR, prefix="studio-test-"))
+            folder = scratch
+        config = StudioConfig(
+            database_url=f"sqlite+aiosqlite:///{folder / 'studio.db'}",
+            admin_username=cls.ADMIN,
+            admin_password=cls.ADMIN_PASSWORD,
+            **settings,
+        )
+        studio = StudioApp(config=config, catalog=catalog)
+        try:
+            with TestClient(studio.build()) as client:
+                cls.sign_in(client, cls.ADMIN, cls.ADMIN_PASSWORD)
+                yield client, studio
+        finally:
+            if scratch is not None:
+                shutil.rmtree(scratch, ignore_errors=True)
+
+    @staticmethod
+    def sign_in(client: TestClient, username: str, password: str) -> None:
+        response = client.post(
+            "/api/v1/auth/login", json={"username": username, "password": password}
+        )
+        assert response.status_code == 200, response.text
+        client.headers["X-CSRF-Token"] = client.cookies["studio_csrf"]

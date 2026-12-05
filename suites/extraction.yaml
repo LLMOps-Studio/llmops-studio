@@ -1,0 +1,22 @@
+# Gate profile for agents that return structured JSON.
+name: extraction
+version: "1"
+description: Support ticket triage. The answer must be JSON with a valid category and priority.
+dataset:
+  path: suites/extraction.jsonl
+  expected_field: category
+  fields: [text]
+json_schema:
+  type: object
+  required: [category, priority]
+  properties:
+    category: {enum: [billing, shipping, account, technical]}
+    priority: {enum: [low, medium, high]}
+scorer: {name: json_field, field: category}
+checks:
+  json_valid: {min_ci_lower: 0.90}
+  schema_valid: {min_ci_lower: 0.85}
+  enum_valid: {min_ci_lower: 0.85}
+  match: {min_ci_lower: 0.70}
+  latency: {p95_max_s: 10}
+  vs_baseline: {alpha: 0.05}

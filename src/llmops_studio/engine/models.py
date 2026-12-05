@@ -1,0 +1,156 @@
+"""Data models of the workflow engine: ports, node specs, workflows, runs."""
+
+from datetime import UTC, datetime
+from enum import Enum
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class PortType(str, Enum):
+    """The type of the data that flows on an edge.
+
+    An edge connects an output port to an input port of the same type. The
+    validator rejects any other connection before the run starts.
+    """
+
+    DATASET = "dataset"
+    MODEL = "model"
+    PROMPT = "prompt"
+    PREDICTIONS = "predictions"
+    RATE = "rate"
+    LATENCY = "latency"
+    SCORES = "scores"
+    COMPARISON = "comparison"
+    VERDICT = "verdict"
+    REPORT = "report"
+
+
+class Port(BaseModel):
+    name: str
+    type: PortType
+    required: bool = True
+    # An input with ``multiple`` takes any number of edges; the node gets a
+    # list, in the order of the edges in the workflow (e.g. the rates of
+    # several checks into one gate).
+    multiple: bool = False
+    description: str = ""
+
+
+class NodeSpec(BaseModel):
+    """Everything the UI and the validator need to know about a node type."""
+
+    type: str
+    title: str
+    category: str
+    description: str = ""
+    inputs: list[Port] = []
+    outputs: list[Port] = []
+    timeout_s: float = 300.0
+    retries: int = 0
+
+    def input(self, name: str) -> Port | None:
+        return next((port for port in self.inputs if port.name == name), None)
+
+    def output(self, name: str) -> Port | None:
+        return next((port for port in self.outputs if port.name == name), None)
+
+
+class WorkflowNode(BaseModel):
+    id: str
+    type: str
+    config: dict[str, Any] = {}
+
+
+class WorkflowEdge(BaseModel):
+    """Connects ``source.source_port`` to ``target.target_port``."""
+
+    source: str
+    source_port: str
+    target: str
+    target_port: str
+
+
+class Workflow(BaseModel):
+    name: str
+    nodes: list[WorkflowNode]
+    edges: list[WorkflowEdge] = []
+
+    def node(self, node_id: str) -> WorkflowNode | None:
+        return next((node for node in self.nodes if node.id == node_id), None)
+
+    def upstream(self, node_id: str) -> set[str]:
+        return {edge.source for edge in self.edges if edge.target == node_id}
+
+
+class ValidationIssue(BaseModel):
+    """One problem in a workflow. ``node`` and ``port`` locate it for the UI."""
+
+    code: str
+    message: str
+    node: str | None = None
+    port: str | None = None
+
+
+class NodeRunStatus(str, Enum):
+    PENDING = "pending"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+
+
+class NodeError(BaseModel):
+    """The one error contract of a failed node."""
+
+    type: str
+    message: str
+
+
+class NodeRunResult(BaseModel):
+    node_id: str
+    node_type: str
+    status: NodeRunStatus = NodeRunStatus.PENDING
+    attempts: int = 0
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    outputs: dict[str, Any] = {}
+    error: NodeError | None = None
+
+    @property
+    def duration_s(self) -> float | None:
+        if self.started_at is None or self.finished_at is None:
+            return None
+        return (self.finished_at - self.started_at).total_seconds()
+
+
+class RunStatus(str, Enum):
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
+class RunContext(BaseModel):
+    """Read-only information that every node of one run receives."""
+
+    run_id: str
+    workflow: str
+    params: dict[str, Any] = {}
+
+
+class RunResult(BaseModel):
+    run_id: str
+    workflow: str
+    status: RunStatus
+    nodes: dict[str, NodeRunResult]
+
+
+class RunEvent(BaseModel):
+    """A change of state during a run. The API sends these as SSE."""
+
+    run_id: str
+    kind: str  # run_started | node_started | node_finished | run_finished
+    node_id: str | None = None
+    status: str
+    at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    detail: dict[str, Any] = {}

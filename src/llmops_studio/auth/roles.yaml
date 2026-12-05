@@ -1,0 +1,34 @@
+# Team roles and what each may do in its own team.
+# A role includes the permissions of the roles it extends.
+# Platform admins (users.is_admin) may do everything, in every team.
+roles:
+  viewer:
+    permissions:
+      - team.read
+      - agent.read
+      - version.read
+      - gate.read
+      - run.read
+  engineer:
+    extends: viewer
+    permissions:
+      - agent.create
+      - version.create
+      - version.stage_candidate
+      - gate.run
+      - run.create
+  lead:
+    extends: engineer
+    permissions:
+      - agent.update
+      - team.members
+      - version.promote
+      - version.retire
+
+# Only platform admins: user management, team creation, the audit log and
+# gate overrides (with a reason, written to the audit log).
+admin_only:
+  - user.manage
+  - team.create
+  - audit.read
+  - gate.override

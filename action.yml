@@ -1,0 +1,100 @@
+name: LLMOps release gate
+description: >-
+  Register an agent spec in LLMOps Studio, run its release gate and fail the
+  job when the gate does not pass. The report goes to the job summary.
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  target:
+    description: team/agent (with spec) or team/agent@vN
+    required: true
+  spec:
+    description: Path of the agent spec YAML (model, prompt, tools, params)
+    required: false
+    default: ""
+  suite:
+    description: Suite name; empty uses the suite named like the agent type
+    required: false
+    default: ""
+  baseline:
+    description: production, a version number, or none
+    required: false
+    default: production
+  studio-url:
+    description: URL of studio-core
+    required: true
+  api-key:
+    description: Studio API key (store it as a secret)
+    required: true
+  timeout:
+    description: Seconds to wait for the verdict
+    required: false
+    default: "1800"
+  fail-on-block:
+    description: Fail the step on FAIL or NOT_ENOUGH_DATA (exit code 1)
+    required: false
+    default: "true"
+
+outputs:
+  verdict:
+    description: PASS, FAIL, NOT_ENOUGH_DATA or ERROR
+    value: ${{ steps.gate.outputs.verdict }}
+  exit-code:
+    description: 0 pass, 1 blocked, 2 the gate could not decide
+    value: ${{ steps.gate.outputs.exit-code }}
+  report:
+    description: Path of the Markdown report
+    value: ${{ steps.gate.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+
+    # The CLI needs only these; the studio package itself is not installed.
+    - name: Install the llmops CLI
+      shell: bash
+      run: python -m pip install --quiet "httpx>=0.27" "pyyaml>=6" "pydantic>=2.6"
+
+    - name: Run the release gate
+      id: gate
+      shell: bash
+      env:
+        PYTHONPATH: ${{ github.action_path }}/src
+        STUDIO_URL: ${{ inputs.studio-url }}
+        STUDIO_API_KEY: ${{ inputs.api-key }}
+        GATE_TARGET: ${{ inputs.target }}
+        GATE_SPEC: ${{ inputs.spec }}
+        GATE_SUITE: ${{ inputs.suite }}
+        GATE_BASELINE: ${{ inputs.baseline }}
+        GATE_TIMEOUT: ${{ inputs.timeout }}
+        FAIL_ON_BLOCK: ${{ inputs.fail-on-block }}
+      run: |
+        report="$RUNNER_TEMP/llmops-gate-report.md"
+        args=(gate "$GATE_TARGET" --suite "$GATE_SUITE" --baseline "$GATE_BASELINE"
+              --timeout "$GATE_TIMEOUT" --output "$report")
+        if [ -n "$GATE_SPEC" ]; then args+=(--spec "$GATE_SPEC"); fi
+
+        set +e
+        python -m llmops_studio.cli "${args[@]}"
+        code=$?
+        set -e
+
+        case "$code" in
+          0) verdict=PASS ;;
+          1) verdict=$(sed -n '1s/.* — //p' "$report") ;;
+          *) verdict=ERROR ;;
+        esac
+        {
+          echo "verdict=$verdict"
+          echo "exit-code=$code"
+          echo "report=$report"
+        } >> "$GITHUB_OUTPUT"
+        if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+
+        if [ "$code" -eq 1 ] && [ "$FAIL_ON_BLOCK" != "true" ]; then exit 0; fi
+        exit "$code"

@@ -1,0 +1,42 @@
+"""The node types of studio-core (P0 catalog)."""
+
+from collections.abc import Mapping
+from typing import Any
+
+from llmops_studio.engine import Node, NodeCatalog
+
+from .checks import (
+    DeterminismCheckNode,
+    LatencyProfileNode,
+    MatchScorerNode,
+    SchemaCheckNode,
+)
+from .decide import ComparePairedNode, GateNode
+from .generate import GenerateNode
+from .report import ReportNode
+from .sources import DatasetLoaderNode, ModelRefNode, PromptTemplateNode
+
+
+class StudioCatalog:
+    NODES: tuple[type[Node], ...] = (
+        DatasetLoaderNode,
+        ModelRefNode,
+        PromptTemplateNode,
+        GenerateNode,
+        SchemaCheckNode,
+        MatchScorerNode,
+        DeterminismCheckNode,
+        LatencyProfileNode,
+        ComparePairedNode,
+        GateNode,
+        ReportNode,
+    )
+
+    @classmethod
+    def build(cls, resources: Mapping[str, Any] | None = None) -> NodeCatalog:
+        """``resources``: ``chat_client`` (GatewayChatClient) for generate,
+        ``datasets_dir`` for dataset_loader."""
+        catalog = NodeCatalog(resources)
+        for node_class in cls.NODES:
+            catalog.register(node_class)
+        return catalog

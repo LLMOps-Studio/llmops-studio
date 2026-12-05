@@ -32,12 +32,6 @@ def get_projects():
     return {"projects": project_registry.list_projects()}
 
 
-@router.get("/nodes", summary="List available node types")
-def get_nodes():
-    """Returns the catalog of nodes available for the React Flow canvas."""
-    return {"nodes": list(engine.node_registry.keys())}
-
-
 @router.get("/models", summary="List available Ollama models")
 def get_models():
     """Fetches the list of locally available models directly from Ollama.

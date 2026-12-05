@@ -1,0 +1,219 @@
+"""Reads and writes runs in the database."""
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from pydantic import TypeAdapter
+from sqlalchemy import and_, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from llmops_studio.db import Database, NodeRunRow, RunRow
+from llmops_studio.engine import (
+    NodeRunStatus,
+    RunEvent,
+    RunResult,
+    RunStatus,
+    Workflow,
+)
+from llmops_studio.errors import RunNotFoundError
+
+from .models import NodeRunRecord, RunRecord, RunSummary
+
+
+class RunStore:
+    # Node outputs may hold Pydantic models or other values that the JSON
+    # column cannot store as they are.
+    _JSON = TypeAdapter(dict[str, Any])
+
+    def __init__(self, database: Database) -> None:
+        self._database = database
+
+    async def create(
+        self, run_id: str, workflow: Workflow, params: dict[str, Any]
+    ) -> None:
+        """Insert the run and one pending row per node."""
+        async with self._database.session() as session, session.begin():
+            session.add(
+                RunRow(
+                    id=run_id,
+                    workflow_name=workflow.name,
+                    workflow=workflow.model_dump(mode="json"),
+                    params=params,
+                    status=RunStatus.RUNNING.value,
+                    created_at=datetime.now(UTC),
+                    nodes=[
+                        NodeRunRow(
+                            node_id=node.id,
+                            node_type=node.type,
+                            status=NodeRunStatus.PENDING.value,
+                        )
+                        for node in workflow.nodes
+                    ],
+                )
+            )
+
+    async def apply_event(self, event: RunEvent) -> None:
+        """Keep node status current while the run is in progress."""
+        if event.node_id is None:
+            return
+        async with self._database.session() as session, session.begin():
+            row = await self._node_row(session, event.run_id, event.node_id)
+            row.status = event.status
+            if event.kind == "node_started":
+                row.started_at = event.at
+            elif event.kind == "node_finished":
+                row.finished_at = event.at
+                row.attempts = event.detail.get("attempts", row.attempts)
+
+    async def save_result(self, result: RunResult) -> bool:
+        """Write the final state of every node, with outputs and errors.
+
+        False when the run is no longer running: the reaper closed it
+        because its heartbeat stopped. The late result is dropped, so the
+        run and its gate verdict stay as the reaper left them.
+        """
+        async with self._database.session() as session, session.begin():
+            run = await session.get(RunRow, result.run_id)
+            if run is None:
+                raise RunNotFoundError(result.run_id)
+            if run.status != RunStatus.RUNNING.value:
+                return False
+            run.status = result.status.value
+            run.finished_at = datetime.now(UTC)
+            for row in run.nodes:
+                node = result.nodes[row.node_id]
+                row.status = node.status.value
+                row.attempts = node.attempts
+                row.started_at = node.started_at
+                row.finished_at = node.finished_at
+                row.outputs = (
+                    self._JSON.dump_python(node.outputs, mode="json")
+                    if node.outputs
+                    else None
+                )
+                row.error_type = node.error.type if node.error else None
+                row.error_message = node.error.message if node.error else None
+        return True
+
+    async def mark_failed(self, run_id: str, message: str) -> bool:
+        """For a run that stopped outside the engine (a worker crash).
+
+        False when the run had already ended: nothing changes then.
+        """
+        async with self._database.session() as session, session.begin():
+            run = await session.get(RunRow, run_id)
+            if run is None:
+                raise RunNotFoundError(run_id)
+            if run.status != RunStatus.RUNNING.value:
+                return False
+            run.status = RunStatus.FAILED.value
+            run.finished_at = datetime.now(UTC)
+            run.error = message
+            return True
+
+    async def beat(self, run_id: str) -> None:
+        async with self._database.session() as session, session.begin():
+            await session.execute(
+                update(RunRow)
+                .where(RunRow.id == run_id, RunRow.status == RunStatus.RUNNING.value)
+                .values(heartbeat_at=datetime.now(UTC))
+            )
+
+    async def stale(self, silent_for: timedelta, waiting_for: timedelta) -> list[str]:
+        """Running runs whose executor is gone.
+
+        A run that started has heartbeats: stale when the last one is older
+        than ``silent_for``. A run in the queue has none yet; it is stale
+        only after ``waiting_for``, as a busy queue is not an error.
+        """
+        now = datetime.now(UTC)
+        async with self._database.session() as session:
+            rows = await session.scalars(
+                select(RunRow.id).where(
+                    RunRow.status == RunStatus.RUNNING.value,
+                    or_(
+                        and_(
+                            RunRow.heartbeat_at.is_not(None),
+                            RunRow.heartbeat_at < now - silent_for,
+                        ),
+                        and_(
+                            RunRow.heartbeat_at.is_(None),
+                            RunRow.created_at < now - waiting_for,
+                        ),
+                    ),
+                )
+            )
+            return list(rows)
+
+    async def unfinished(self) -> list[str]:
+        async with self._database.session() as session:
+            rows = await session.scalars(
+                select(RunRow.id).where(RunRow.status == RunStatus.RUNNING.value)
+            )
+            return list(rows)
+
+    async def get(self, run_id: str) -> RunRecord:
+        async with self._database.session() as session:
+            run = await session.get(RunRow, run_id)
+            if run is None:
+                raise RunNotFoundError(run_id)
+            return self._record(run)
+
+    async def list(self, limit: int = 50) -> list[RunSummary]:
+        async with self._database.session() as session:
+            rows = await session.scalars(
+                select(RunRow).order_by(RunRow.created_at.desc()).limit(limit)
+            )
+            return [
+                RunSummary(
+                    id=row.id,
+                    workflow_name=row.workflow_name,
+                    status=RunStatus(row.status),
+                    created_at=row.created_at,
+                    finished_at=row.finished_at,
+                )
+                for row in rows
+            ]
+
+    @staticmethod
+    async def _node_row(session: AsyncSession, run_id: str, node_id: str) -> NodeRunRow:
+        row = await session.scalar(
+            select(NodeRunRow).where(
+                NodeRunRow.run_id == run_id, NodeRunRow.node_id == node_id
+            )
+        )
+        if row is None:
+            raise RunNotFoundError(run_id)
+        return row
+
+    @staticmethod
+    def _record(run: RunRow) -> RunRecord:
+        return RunRecord(
+            id=run.id,
+            workflow_name=run.workflow_name,
+            status=RunStatus(run.status),
+            created_at=run.created_at,
+            finished_at=run.finished_at,
+            error=run.error,
+            workflow=Workflow.model_validate(run.workflow),
+            params=run.params,
+            nodes=[
+                NodeRunRecord(
+                    node_id=row.node_id,
+                    node_type=row.node_type,
+                    status=NodeRunStatus(row.status),
+                    attempts=row.attempts,
+                    started_at=row.started_at,
+                    finished_at=row.finished_at,
+                    duration_s=(
+                        (row.finished_at - row.started_at).total_seconds()
+                        if row.started_at and row.finished_at
+                        else None
+                    ),
+                    outputs=row.outputs,
+                    error_type=row.error_type,
+                    error_message=row.error_message,
+                )
+                for row in run.nodes
+            ],
+        )

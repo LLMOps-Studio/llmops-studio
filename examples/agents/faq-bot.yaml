@@ -1,0 +1,13 @@
+# An agent spec. Any change here makes a new version with a new content
+# hash; the release gate runs against that exact version.
+model: mock
+prompt:
+  name: faq-answer
+  version: "1"
+  system: Answer from the context only. Give the shortest answer.
+  template: |-
+    Context: {context}
+    Question: {question}
+params:
+  temperature: 0
+  max_tokens: 64

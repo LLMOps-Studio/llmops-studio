@@ -1,0 +1,40 @@
+{"id": "ticket-000", "text": "My account is locked after too many sign-in attempts.", "category": "account"}
+{"id": "ticket-001", "text": "The invoice for order A-20857 shows the wrong VAT amount.", "category": "billing"}
+{"id": "ticket-002", "text": "My parcel for order A-23120 has not arrived after 10 days.", "category": "shipping"}
+{"id": "ticket-003", "text": "The checkout page shows error 500 for order A-33054. This is urgent, I need it today.", "category": "technical"}
+{"id": "ticket-004", "text": "I cannot reset my password, the email never arrives.", "category": "account"}
+{"id": "ticket-005", "text": "Please refund the payment for order A-58762, I cancelled it.", "category": "billing"}
+{"id": "ticket-006", "text": "Order A-59426 was delivered to the wrong address.", "category": "shipping"}
+{"id": "ticket-007", "text": "The checkout page shows error 500 for order A-75621. Please help quickly.", "category": "technical"}
+{"id": "ticket-008", "text": "I cannot reset my password, the email never arrives. This is urgent, I need it today.", "category": "account"}
+{"id": "ticket-009", "text": "The invoice for order A-31333 shows the wrong VAT amount. Please help quickly.", "category": "billing"}
+{"id": "ticket-010", "text": "My parcel for order A-85104 has not arrived after 10 days.", "category": "shipping"}
+{"id": "ticket-011", "text": "The mobile app crashes when I open my order history. This is urgent, I need it today.", "category": "technical"}
+{"id": "ticket-012", "text": "My account is locked after too many sign-in attempts.", "category": "account"}
+{"id": "ticket-013", "text": "The invoice for order A-36525 shows the wrong VAT amount.", "category": "billing"}
+{"id": "ticket-014", "text": "My parcel for order A-11997 has not arrived after 10 days.", "category": "shipping"}
+{"id": "ticket-015", "text": "The mobile app crashes when I open my order history.", "category": "technical"}
+{"id": "ticket-016", "text": "I cannot reset my password, the email never arrives. This is urgent, I need it today.", "category": "account"}
+{"id": "ticket-017", "text": "Please refund the payment for order A-73796, I cancelled it.", "category": "billing"}
+{"id": "ticket-018", "text": "My parcel for order A-40533 has not arrived after 10 days. This is urgent, I need it today.", "category": "shipping"}
+{"id": "ticket-019", "text": "The mobile app crashes when I open my order history. This is urgent, I need it today.", "category": "technical"}
+{"id": "ticket-020", "text": "I cannot reset my password, the email never arrives.", "category": "account"}
+{"id": "ticket-021", "text": "I was charged twice for order A-99382 this month.", "category": "billing"}
+{"id": "ticket-022", "text": "The tracking page for order A-97219 has not changed since Monday.", "category": "shipping"}
+{"id": "ticket-023", "text": "The export to CSV button does nothing in Firefox. Please help quickly.", "category": "technical"}
+{"id": "ticket-024", "text": "Please change the email address on my account.", "category": "account"}
+{"id": "ticket-025", "text": "I was charged twice for order A-46269 this month.", "category": "billing"}
+{"id": "ticket-026", "text": "My parcel for order A-64016 has not arrived after 10 days. This is urgent, I need it today.", "category": "shipping"}
+{"id": "ticket-027", "text": "The export to CSV button does nothing in Firefox.", "category": "technical"}
+{"id": "ticket-028", "text": "Please change the email address on my account.", "category": "account"}
+{"id": "ticket-029", "text": "I was charged twice for order A-34351 this month.", "category": "billing"}
+{"id": "ticket-030", "text": "The tracking page for order A-24724 has not changed since Monday. Please help quickly.", "category": "shipping"}
+{"id": "ticket-031", "text": "The checkout page shows error 500 for order A-50742. This is urgent, I need it today.", "category": "technical"}
+{"id": "ticket-032", "text": "Please change the email address on my account.", "category": "account"}
+{"id": "ticket-033", "text": "Please refund the payment for order A-92633, I cancelled it.", "category": "billing"}
+{"id": "ticket-034", "text": "Order A-64157 was delivered to the wrong address. Please help quickly.", "category": "shipping"}
+{"id": "ticket-035", "text": "The export to CSV button does nothing in Firefox. Please help quickly.", "category": "technical"}
+{"id": "ticket-036", "text": "Please change the email address on my account. Please help quickly.", "category": "account"}
+{"id": "ticket-037", "text": "Please refund the payment for order A-65471, I cancelled it. This is urgent, I need it today.", "category": "billing"}
+{"id": "ticket-038", "text": "My parcel for order A-74956 has not arrived after 10 days. This is urgent, I need it today.", "category": "shipping"}
+{"id": "ticket-039", "text": "The checkout page shows error 500 for order A-91348.", "category": "technical"}
