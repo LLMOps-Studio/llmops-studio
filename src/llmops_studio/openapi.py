@@ -14,7 +14,6 @@ from llmops_studio.server import StudioApp
 
 class OpenApiExport:
     def document(self) -> dict[str, Any]:
-        # Without the legacy routes: the new UI does not call them.
         return StudioApp().build().openapi()
 
     def write(self, path: Path) -> None:

@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from llmops_common.observability.instrumentation import instrument_app
 
 from llmops_studio.auth import Authenticator
 from llmops_studio.config.settings import StudioConfig
@@ -52,11 +53,13 @@ class StudioApp(StudioServices):
 
     @classmethod
     def create(cls) -> FastAPI:
-        """The production app: settings from the environment, with the
-        routes of the old engine that the current UI still calls."""
-        return cls().build(legacy=True)
+        """The production app: settings from the environment and
+        Prometheus metrics on ``/metrics``."""
+        app = cls().build()
+        instrument_app(app)
+        return app
 
-    def build(self, legacy: bool = False) -> FastAPI:
+    def build(self) -> FastAPI:
         app = FastAPI(
             title=self.TITLE,
             description="Workflow engine, run records and release gates",
@@ -72,9 +75,6 @@ class StudioApp(StudioServices):
         )
         app.add_exception_handler(StudioError, self._studio_error)
 
-        legacy_node_types: list[str] = []
-        if legacy:
-            legacy_node_types = self._include_legacy(app)
         for routes in (
             SystemRoutes(self.system, self.authenticator),
             AuthRoutes(self.auth, self.authenticator, self.policy),
@@ -82,24 +82,11 @@ class StudioApp(StudioServices):
             AgentRoutes(self.registry, self.authenticator),
             GateRoutes(self.gates, self.authenticator),
             FleetRoutes(self.fleet, self.authenticator),
-            NodeRoutes(self.catalog, self.authenticator, legacy_node_types),
+            NodeRoutes(self.catalog, self.authenticator),
             RunRoutes(self.runs, self.stream, self.authenticator, self.policy),
         ):
             app.include_router(routes.router)
         return app
-
-    @staticmethod
-    def _include_legacy(app: FastAPI) -> list[str]:
-        """Old engine routes (/run-dag, /projects, /models, /dashboard) and
-        Prometheus metrics. Imported here because they load every lab
-        package; they move to the new engine in phase C."""
-        from llmops_common.observability.instrumentation import instrument_app
-
-        from llmops_studio import api as legacy_api
-
-        instrument_app(app)
-        app.include_router(legacy_api.router)
-        return list(legacy_api.engine.node_registry)
 
     @asynccontextmanager
     async def _lifespan(self, _: FastAPI) -> AsyncIterator[None]:

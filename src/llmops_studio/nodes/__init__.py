@@ -13,6 +13,13 @@ from .checks import (
 )
 from .decide import ComparePairedNode, GateNode
 from .generate import GenerateNode
+from .labs import (
+    CodeReviewNode,
+    MemoryChatNode,
+    PromptEvaluateNode,
+    RagBenchmarkNode,
+    SchemaExtractNode,
+)
 from .report import ReportNode
 from .sources import DatasetLoaderNode, ModelRefNode, PromptTemplateNode
 
@@ -30,12 +37,18 @@ class StudioCatalog:
         ComparePairedNode,
         GateNode,
         ReportNode,
+        CodeReviewNode,
+        SchemaExtractNode,
+        MemoryChatNode,
+        PromptEvaluateNode,
+        RagBenchmarkNode,
     )
 
     @classmethod
     def build(cls, resources: Mapping[str, Any] | None = None) -> NodeCatalog:
         """``resources``: ``chat_client`` (GatewayChatClient) for generate,
-        ``datasets_dir`` for dataset_loader."""
+        ``lab_client`` (LabClient) for the lab nodes, ``datasets_dir`` for
+        dataset_loader."""
         catalog = NodeCatalog(resources)
         for node_class in cls.NODES:
             catalog.register(node_class)

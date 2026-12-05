@@ -131,3 +131,11 @@ class Report(BaseModel):
 
     markdown: str
     data: dict[str, Any]
+
+
+class LabResult(BaseModel):
+    """port type: lab_result. The JSON answer of one lab call."""
+
+    lab: str
+    endpoint: str
+    data: dict[str, Any]

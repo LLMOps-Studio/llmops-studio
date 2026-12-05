@@ -21,7 +21,7 @@
 - [Run execution](#run-execution)
 - [API](#api)
 - [Configuration](#configuration)
-- [Old DAG engine](#old-dag-engine)
+- [Lab nodes](#lab-nodes)
 - [Tests](#tests)
 - [Known limitations](#known-limitations)
 - [License](#license)
@@ -71,7 +71,7 @@ Development mode (runs execute in the API process, SQLite database):
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"            # add ",labs" for the old DAG routes
+pip install -e ".[dev]"
 export GATEWAY_URL=http://localhost:8080
 export STUDIO_ADMIN_USERNAME=admin STUDIO_ADMIN_PASSWORD=change-me-now
 uvicorn llmops_studio.app:app --reload --port 8000
@@ -231,18 +231,22 @@ All paths start with `/api/v1`. `{agent}` is `/teams/{team}/agents/{agent}` and 
 | `POST /auth/login`, `POST /auth/logout` | | Sign in, sign out. |
 | `GET /me` | signed in | The user, the teams and the permissions. |
 | `GET, POST /me/api-keys`, `DELETE /me/api-keys/{prefix}` | signed in | API keys of the user. |
-| `POST /users`, `GET /audit` | admin | Users, audit log. |
+| `GET, POST /users`, `GET /audit` | admin | Users, audit log. |
 | `GET, POST /teams` | `team.read` / admin | Teams. |
 | `PUT, DELETE /teams/{team}/members/{username}` | `team.members` | Team members and roles. |
 | `GET, POST /teams/{team}/agents`, `GET {agent}` | `agent.read` / `agent.create` | Agents. |
 | `GET, POST {agent}/versions`, `GET {version}` | `version.read` / `version.create` | Versions. |
 | `POST {version}/stage` | by stage | Stage change. |
-| `GET, POST {version}/gates`, `GET /gates/{id}` | `gate.read` / `gate.run` | Gate runs. |
-| `GET /suites` | signed in | Suite names. |
+| `GET, POST {version}/gates`, `GET /gates`, `GET /gates/{id}` | `gate.read` / `gate.run` | Gate runs with their rates, latency and checks. |
+| `GET /fleet` | `agent.read` | Production and candidate versions with their latest gate. |
+| `GET /suites`, `GET /suites/{name}` | signed in | Suite names, a parsed suite with its hash. |
+| `GET /system/status` | signed in | Gateway, executor and run queue. |
 | `POST /runs`, `GET /runs`, `GET /runs/{id}` | `run.create` / `run.read` | Workflow runs. |
 | `GET /runs/{id}/events` | `run.read` | Server-sent events of a run. |
-| `GET /nodes`, `POST /workflows/validate` | open / signed in | Node catalog, workflow check. |
-| `GET /health` (no prefix) | | Liveness. |
+| `GET /nodes`, `POST /workflows/validate` | signed in | Node catalog, workflow check. |
+| `GET /health`, `GET /metrics` (no prefix) | | Liveness, Prometheus metrics. |
+
+`python -m llmops_studio.openapi openapi.json` writes the OpenAPI document without a server. studio-ui generates its typed client from this file.
 
 ## Configuration
 
@@ -256,6 +260,7 @@ All paths start with `/api/v1`. `{agent}` is `/teams/{team}/agents/{agent}` and 
 | `STUDIO_NIGHTLY_HOUR_UTC` | `2` | Hour of the nightly gates. |
 | `STUDIO_SUITES_DIR`, `STUDIO_DATASETS_DIR` | `suites`, `datasets` | Suite files and datasets. |
 | `GATEWAY_URL` | `OLLAMA_HOST`, else `http://localhost:8080` | URL of llmops-gateway. |
+| `REVIEW_LAB_URL`, `MEMORY_LAB_URL`, `SCHEMA_LAB_URL`, `PROMPT_LAB_URL`, `RAG_LAB_URL` | `http://<lab service>:8000` | URLs of the lab services for the lab nodes. |
 | `CORS_ALLOWED_ORIGINS` | `localhost:5173`, `localhost:3000` | Origins of the UI. |
 
 ### Database migrations
@@ -269,99 +274,33 @@ alembic revision --autogenerate --rev-id 0004 -m "add column x"
 
 `tests/test_migrations.py` fails when the tables and the migrations differ.
 
-## Old DAG engine
+## Lab nodes
 
-The first engine of the studio runs a graph of lab nodes from the canvas (`POST /api/v1/run-dag`, `/projects`, `/models`, `/dashboard`). These routes import all five labs: install the `labs` extra. Phase C moves the canvas to the new run API and removes these routes.
+A lab node sends one request to a lab service and gives the JSON answer on its `lab_result` output. The studio does not import the labs. Each lab runs as its own service. The node config is the request body, thus the canvas makes the form from the config schema.
 
-### Old engine architecture
+| Node type | Lab | Request |
+|---|---|---|
+| `code_review` | review-lab | `POST /review` |
+| `schema_extract` | schema-lab | `POST /extract` |
+| `memory_chat` | memory-lab | `POST /chat` |
+| `prompt_evaluate` | promptops-lab | `POST /evaluate` |
+| `rag_benchmark` | rag-benchmark-lab | `POST /benchmark` |
 
-```mermaid
-graph TD
-    UI["🖥️ React UI / React Flow Canvas<br/>:5173"] -->|JSON DAG payload| CORE["⚙️ Studio Core API<br/>FastAPI · :8000"]
-
-    subgraph InProcess["In-process evaluation nodes"]
-        CORE -->|"import & call directly"| RAG["📊 RAG Benchmark Lab<br/>chunking / retrieval grid search"]
-        CORE -->|"import & call directly"| PROMPT["📝 PromptOps Lab<br/>prompt A/B regression"]
-        CORE -->|"import & call directly"| SCHEMA["🧩 Schema Lab<br/>Pydantic extraction"]
-        CORE --> SCORER["🤖 LLM-as-Judge Scorer<br/>faithfulness / relevance"]
-    end
-
-    subgraph OverHTTP["Agentic nodes (separate microservices)"]
-        CORE -->|"POST /review"| REVIEW["🔍 Review Lab :8005"]
-        CORE -->|"POST /chat"| MEMORY["🧠 Memory Lab :8006"]
-    end
-
-    RAG --> LLM[("🦙 Ollama<br/>local inference")]
-    PROMPT --> LLM
-    SCHEMA --> LLM
-    REVIEW --> LLM
-    MEMORY --> LLM
-    MEMORY --> CHROMA[("🗂️ ChromaDB<br/>vector store")]
-
-    RAG -.->|log metrics| MLFLOW[("📈 MLflow<br/>:5000")]
-    PROMPT -.->|log metrics| MLFLOW
-    SCORER -.->|log scores| MLFLOW
-```
-
-Studio Core exposes `/api/v1/run-dag`, which accepts a graph of `{id, type, config}` nodes and `{source, target}` edges, topologically sorts it, and executes each node with the accumulated state of every upstream node available as `inputs`.
-
-### Node output contract
-
-Every node's `execute()` may be consumed by a downstream evaluator (most commonly `FaithfulnessRelevanceScorerNode`), so any node whose output could feed a scorer **must** return two string fields:
-
-- `context` — the grounding material the node worked from (retrieved chunks, reference document, input code snippet, ...)
-- `response` — the generated/produced output to be scored
-
-This is documented directly on `BaseNode.execute()` so new node authors don't miss it. Two upstream nodes (`RAGConfigBenchmarkNode`, `PromptComparisonNode`) originally omitted these fields, which meant the scorer silently evaluated empty strings and produced meaningless 0/1 scores — this class of bug is why the contract is now written down explicitly rather than left implicit.
-
-### Execution sequence
-
-```mermaid
-sequenceDiagram
-    participant UI as React Canvas
-    participant Core as Studio Core API
-    participant Engine as DAG Engine
-    participant Node as Evaluation Node
-    participant MLflow
-
-    UI->>Core: POST /api/v1/run-dag {nodes, edges}
-    Core->>Engine: build graph, topological sort
-    loop for each node in order
-        Engine->>Node: execute(inputs = accumulated upstream state)
-        Node->>Node: run lab logic (in-process or HTTP call)
-        Node-->>Engine: {context, response, ...metrics}
-        Engine->>Engine: state[node_id] = output
-    end
-    Engine-->>Core: final state (all node outputs)
-    Core-->>UI: 200 OK {results}
-    Core-->>MLflow: (async, per-lab) log_metrics
-```
-
-### Node catalog
-
-| Node type | Backing lab | Execution mode | Purpose |
-|---|---|---|---|
-| `prompt_comparison` | PromptOps Lab | in-process | A/B regression between prompt versions |
-| `rag_benchmark` | RAG Benchmark Lab | in-process | Grid search over chunk size/overlap/model |
-| `schema_validation` | Schema Lab | in-process | Strict Pydantic extraction from unstructured text |
-| `llm_judge_scorer` | `llmops-common` | in-process | Faithfulness/relevance scoring of any upstream `context`/`response` pair |
-| `code_review` | Review Lab | HTTP (`:8005/review`) | Multi-agent static analysis (security/style/performance) |
-| `conversational_memory` | Memory Lab | HTTP (`:8006/chat`) | Context-retention testing against ChromaDB-backed memory |
+If the lab does not answer, or answers with an error status, the node fails. The error message names the lab and the request.
 
 ## Tests
 
 ```bash
-pip install -e ".[dev,labs]"
+pip install -e ".[dev]"
 pytest -q
 ```
 
-The tests use SQLite in memory or in `/dev/shm`, `fakeredis` for Valkey, and the mock provider of the gateway. They need no GPU, no Docker and no paid API.
+The tests use SQLite in memory or in `/dev/shm`, `fakeredis` for Valkey, fake lab services, and the mock provider of the gateway. They need no GPU, no Docker and no paid API.
 
 ## Known limitations
 
 - An SSE client that connects late does not get the earlier events of a run. The first event is a snapshot of the run, thus the client has the current state.
-- The canvas of studio-ui still uses the old DAG engine. The screens for the registry and the gates come in phase C.
-- The old engine calls the review and memory labs over HTTP with no retry.
+- A lab node calls its lab one time, with no retry.
 
 ## License
 

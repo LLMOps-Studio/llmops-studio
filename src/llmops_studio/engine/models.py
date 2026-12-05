@@ -24,6 +24,7 @@ class PortType(str, Enum):
     COMPARISON = "comparison"
     VERDICT = "verdict"
     REPORT = "report"
+    LAB_RESULT = "lab_result"
 
 
 class Port(BaseModel):
