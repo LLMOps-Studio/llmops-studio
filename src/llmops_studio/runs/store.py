@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from pydantic import TypeAdapter
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from llmops_studio.db import Database, NodeRunRow, RunRow
@@ -151,6 +151,18 @@ class RunStore:
                 select(RunRow.id).where(RunRow.status == RunStatus.RUNNING.value)
             )
             return list(rows)
+
+    async def counts(self) -> tuple[int, int]:
+        """Running runs as (waiting, started): a run that no executor has
+        started yet has no heartbeat."""
+        async with self._database.session() as session:
+            rows = await session.execute(
+                select(RunRow.heartbeat_at.is_(None), func.count())
+                .where(RunRow.status == RunStatus.RUNNING.value)
+                .group_by(RunRow.heartbeat_at.is_(None))
+            )
+            counts = {waiting: count for waiting, count in rows}
+        return counts.get(True, 0), counts.get(False, 0)
 
     async def get(self, run_id: str) -> RunRecord:
         async with self._database.session() as session:

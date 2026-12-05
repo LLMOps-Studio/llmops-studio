@@ -2,6 +2,7 @@
 
 import os
 import time
+from typing import Any
 
 import httpx
 from llmops_common.client.auth import GatewayAuth
@@ -37,6 +38,15 @@ class GatewayChatClient:
             "OLLAMA_HOST", "http://localhost:8080"
         )
         return cls(base_url)
+
+    async def health(self) -> dict[str, Any] | None:
+        """The gateway's /health body, or None when it does not answer."""
+        try:
+            response = await self._client.get("/health", timeout=3.0)
+            response.raise_for_status()
+            return response.json()
+        except (httpx.HTTPError, ValueError):
+            return None
 
     async def chat(
         self,

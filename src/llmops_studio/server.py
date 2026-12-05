@@ -23,6 +23,7 @@ from llmops_studio.routes import (
     AdminRoutes,
     AgentRoutes,
     AuthRoutes,
+    FleetRoutes,
     GateRoutes,
     NodeRoutes,
     RunRoutes,
@@ -75,11 +76,12 @@ class StudioApp(StudioServices):
         if legacy:
             legacy_node_types = self._include_legacy(app)
         for routes in (
-            SystemRoutes(),
+            SystemRoutes(self.system, self.authenticator),
             AuthRoutes(self.auth, self.authenticator, self.policy),
             AdminRoutes(self.auth, self.audit, self.authenticator, self.policy),
             AgentRoutes(self.registry, self.authenticator),
             GateRoutes(self.gates, self.authenticator),
+            FleetRoutes(self.fleet, self.authenticator),
             NodeRoutes(self.catalog, self.authenticator, legacy_node_types),
             RunRoutes(self.runs, self.stream, self.authenticator, self.policy),
         ):

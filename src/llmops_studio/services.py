@@ -11,6 +11,7 @@ from llmops_studio.client.gateway import GatewayChatClient
 from llmops_studio.config.settings import StudioConfig
 from llmops_studio.db import Database
 from llmops_studio.engine import NodeCatalog
+from llmops_studio.fleet import FleetService
 from llmops_studio.gates import GateService, SuiteStore
 from llmops_studio.nodes import StudioCatalog
 from llmops_studio.runs import (
@@ -24,6 +25,7 @@ from llmops_studio.runs import (
     RunStore,
     ValkeyEventBroker,
 )
+from llmops_studio.system import SystemStatusService
 
 
 class StudioServices:
@@ -52,6 +54,10 @@ class StudioServices:
             SuiteStore(self.config.suites_dir, self.config.datasets_dir),
             self.runs,
             self.runner,
+        )
+        self.fleet = FleetService(self.database, self.policy, self.gates)
+        self.system = SystemStatusService(
+            self.config.executor, self.chat_client, self.store
         )
 
     @property
