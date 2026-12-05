@@ -85,6 +85,14 @@ class TestRecentGatesAndSuites:
         StudioTestClient.sign_in(outsider, "outsider", PASSWORD)
         assert outsider.get("/api/v1/gates").json() == []
 
+    def test_times_carry_their_utc_offset(self, gates):
+        # SQLite drops the zone; browsers read a bare time as local time.
+        gates.gate(gates.version("good"))
+        gate = gates.admin.get("/api/v1/gates").json()[0]
+        version = gates.admin.get(AGENT + "/versions").json()[0]
+        assert gate["created_at"].endswith("Z")
+        assert version["created_at"].endswith("Z")
+
     def test_suite_detail_carries_its_hash(self, gates):
         detail = gates.users["viewer"].get("/api/v1/suites/tickets").json()
         assert detail["name"] == "tickets"
