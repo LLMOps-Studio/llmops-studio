@@ -87,6 +87,40 @@ class GateRequest(BaseModel):
     force: bool = False
 
 
+class RateSummary(BaseModel):
+    """A proportion with its Wilson interval."""
+
+    name: str
+    k: int
+    n: int
+    proportion: float
+    lower: float
+    upper: float
+
+
+class LatencySummary(BaseModel):
+    n: int
+    p50: float
+    p95: float
+
+
+class CheckSummary(BaseModel):
+    name: str
+    kind: str
+    verdict: str
+    n: int
+    observed: float | None = None
+    threshold: float | None = None
+
+
+class GateSummary(BaseModel):
+    """The figures of a finished gate run, kept with the run for list views."""
+
+    rates: list[RateSummary]
+    latency: LatencySummary | None
+    checks: list[CheckSummary]
+
+
 class GateRunRecord(BaseModel):
     id: int
     version: str
@@ -99,3 +133,5 @@ class GateRunRecord(BaseModel):
     created_at: datetime
     # True when a result for the same inputs was reused (change detection).
     reused: bool = False
+    # None while the gate runs, or when it stopped before the gate node.
+    summary: GateSummary | None = None

@@ -21,8 +21,9 @@ from llmops_studio.engine import NodeRunStatus, RunResult
 from llmops_studio.errors import ConflictError, NotFoundError, StudioError
 from llmops_studio.runs import RunFinisher, RunRequest, RunRunner, RunService
 
-from .models import GateRequest, GateRunRecord
+from .models import GateRequest, GateRunRecord, GateSummary
 from .suites import SuiteCompiler, SuiteStore
+from .summary import GateSummarizer
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +51,7 @@ class GateService(RunFinisher):
         self._policy = policy
         self._suites = suites
         self._runs = runs
+        self._summarizer = GateSummarizer()
         runner.add_finisher(self)
 
     async def start(
@@ -113,6 +115,8 @@ class GateService(RunFinisher):
             if row is None:
                 return  # an ordinary workflow run, not a gate
             row.verdict = self.verdict_of(result)
+            summary = self._summarizer.summarize(result)
+            row.summary = summary.model_dump(mode="json") if summary else None
             logger.info("gate run %s: %s", row.id, row.verdict)
 
     @classmethod
@@ -263,6 +267,18 @@ class GateService(RunFinisher):
         team, agent, number = row.one()
         return RegistryService.ref(team, agent, number)
 
+    async def latest(
+        self, session: AsyncSession, version_id: int
+    ) -> GateRunRecord | None:
+        """The newest gate run of a version, finished or running."""
+        row = await session.scalar(
+            select(GateRunRow)
+            .where(GateRunRow.agent_version_id == version_id)
+            .order_by(GateRunRow.created_at.desc(), GateRunRow.id.desc())
+            .limit(1)
+        )
+        return await self._record(session, row) if row else None
+
     async def _record(self, session: AsyncSession, row: GateRunRow) -> GateRunRecord:
         creator = await session.get(UserRow, row.created_by) if row.created_by else None
         return GateRunRecord(
@@ -275,4 +291,5 @@ class GateService(RunFinisher):
             verdict=row.verdict,
             created_by=creator.username if creator else None,
             created_at=row.created_at,
+            summary=GateSummary.model_validate(row.summary) if row.summary else None,
         )

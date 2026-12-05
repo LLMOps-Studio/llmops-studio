@@ -208,6 +208,8 @@ class GateRunRow(Base):
         ForeignKey("runs.id", ondelete="SET NULL")
     )
     verdict: Mapped[str | None] = mapped_column(String(20))
+    # GateSummary of the finished run: rates, latency and checks.
+    summary: Mapped[dict[str, Any] | None]
     created_by: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )
