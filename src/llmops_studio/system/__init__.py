@@ -1,6 +1,6 @@
 """System status for the UI header."""
 
-from .models import SystemStatus
+from .models import ModelList, SystemStatus
 from .service import SystemStatusService
 
-__all__ = ["SystemStatus", "SystemStatusService"]
+__all__ = ["ModelList", "SystemStatus", "SystemStatusService"]

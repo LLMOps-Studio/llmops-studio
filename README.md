@@ -240,7 +240,7 @@ All paths start with `/api/v1`. `{agent}` is `/teams/{team}/agents/{agent}` and 
 | `GET, POST {version}/gates`, `GET /gates`, `GET /gates/{id}` | `gate.read` / `gate.run` | Gate runs with their rates, latency and checks. |
 | `GET /fleet` | `agent.read` | Production and candidate versions with their latest gate. |
 | `GET /suites`, `GET /suites/{name}` | signed in | Suite names, a parsed suite with its hash. |
-| `GET /system/status` | signed in | Gateway, executor and run queue. |
+| `GET /system/status`, `GET /models` | signed in | Gateway, executor and run queue; models of the gateway. |
 | `POST /runs`, `GET /runs`, `GET /runs/{id}` | `run.create` / `run.read` | Workflow runs. |
 | `GET /runs/{id}/events` | `run.read` | Server-sent events of a run. |
 | `GET /nodes`, `POST /workflows/validate` | signed in | Node catalog, workflow check. |

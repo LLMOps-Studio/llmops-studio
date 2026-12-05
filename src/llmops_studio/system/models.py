@@ -21,3 +21,9 @@ class SystemStatus(BaseModel):
     executor: Literal["inline", "celery"]
     gateway: GatewayStatus
     runs: RunCounts
+
+
+class ModelList(BaseModel):
+    # Empty when the gateway does not answer.
+    models: list[str]
+    reachable: bool

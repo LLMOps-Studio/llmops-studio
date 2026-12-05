@@ -48,6 +48,16 @@ class GatewayChatClient:
         except (httpx.HTTPError, ValueError):
             return None
 
+    async def models(self) -> list[str] | None:
+        """Model names that the gateway serves, or None when it does not
+        answer. The OpenAI-compatible list includes the aliases."""
+        try:
+            response = await self._client.get("/v1/models", timeout=5.0)
+            response.raise_for_status()
+            return sorted(item["id"] for item in response.json().get("data", []))
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return None
+
     async def chat(
         self,
         model: str,

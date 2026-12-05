@@ -5,7 +5,7 @@ from typing import Literal
 from llmops_studio.client.gateway import GatewayChatClient
 from llmops_studio.runs import RunStore
 
-from .models import GatewayStatus, RunCounts, SystemStatus
+from .models import GatewayStatus, ModelList, RunCounts, SystemStatus
 
 
 class SystemStatusService:
@@ -31,3 +31,7 @@ class SystemStatusService:
             ),
             runs=RunCounts(waiting=waiting, running=running),
         )
+
+    async def models(self) -> ModelList:
+        names = await self._gateway.models()
+        return ModelList(models=names or [], reachable=names is not None)

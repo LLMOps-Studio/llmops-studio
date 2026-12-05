@@ -60,6 +60,10 @@ class TestSystemAndUsers:
         assert status["gateway"]["reachable"] is False
         assert status["runs"] == {"waiting": 0, "running": 0}
 
+    def test_model_list_is_empty_without_a_gateway(self, gates):
+        body = gates.users["viewer"].get("/api/v1/models").json()
+        assert body == {"models": [], "reachable": False}
+
     def test_only_admins_list_users(self, gates):
         users = gates.admin.get("/api/v1/users").json()
         assert [user["username"] for user in users] == ["admin", "lead", "viewer"]
