@@ -64,3 +64,32 @@ class TestSystemAndUsers:
         users = gates.admin.get("/api/v1/users").json()
         assert [user["username"] for user in users] == ["admin", "lead", "viewer"]
         assert gates.users["lead"].get("/api/v1/users").status_code == 403
+
+
+class TestRecentGatesAndSuites:
+    def test_recent_gates_newest_first_for_readers_only(self, gates):
+        first = gates.gate(gates.version("good"))
+        second = gates.gate(gates.version("bad"))
+
+        recent = gates.users["viewer"].get("/api/v1/gates").json()
+        assert [g["id"] for g in recent] == [second["id"], first["id"]]
+        assert (
+            gates.admin.get("/api/v1/gates", params={"limit": 1}).json()[0]["id"]
+            == second["id"]
+        )
+
+        gates.admin.post(
+            "/api/v1/users", json={"username": "outsider", "password": PASSWORD}
+        )
+        outsider = TestClient(gates.admin.app)
+        StudioTestClient.sign_in(outsider, "outsider", PASSWORD)
+        assert outsider.get("/api/v1/gates").json() == []
+
+    def test_suite_detail_carries_its_hash(self, gates):
+        detail = gates.users["viewer"].get("/api/v1/suites/tickets").json()
+        assert detail["name"] == "tickets"
+        assert detail["suite"]["checks"]["match"] == {"min_ci_lower": 0.6}
+        assert len(detail["suite_hash"]) == 64
+        gate = gates.gate(gates.version("good"))
+        assert gate["suite_hash"] == detail["suite_hash"]
+        assert gates.admin.get("/api/v1/suites/missing").status_code == 404

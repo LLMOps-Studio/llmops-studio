@@ -135,3 +135,10 @@ class GateRunRecord(BaseModel):
     reused: bool = False
     # None while the gate runs, or when it stopped before the gate node.
     summary: GateSummary | None = None
+
+
+class SuiteDetail(BaseModel):
+    name: str
+    # Hash of the suite and its dataset: gate results are bound to it.
+    suite_hash: str
+    suite: Suite
