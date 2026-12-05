@@ -9,7 +9,6 @@ from typing import Any, ClassVar
 
 from sqlalchemy import (
     JSON,
-    DateTime,
     ForeignKey,
     Integer,
     String,
@@ -18,11 +17,13 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
+from .types import UtcDateTime
+
 
 class Base(DeclarativeBase):
     type_annotation_map: ClassVar[dict[Any, Any]] = {
         dict[str, Any]: JSON,
-        datetime: DateTime(timezone=True),
+        datetime: UtcDateTime(),
     }
 
 
@@ -208,6 +209,8 @@ class GateRunRow(Base):
         ForeignKey("runs.id", ondelete="SET NULL")
     )
     verdict: Mapped[str | None] = mapped_column(String(20))
+    # GateSummary of the finished run: rates, latency and checks.
+    summary: Mapped[dict[str, Any] | None]
     created_by: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )

@@ -8,9 +8,11 @@ from llmops_studio.agents import RegistryService
 from llmops_studio.audit import AuditLog
 from llmops_studio.auth import AccessPolicy, AuthService
 from llmops_studio.client.gateway import GatewayChatClient
+from llmops_studio.client.labs import LabClient
 from llmops_studio.config.settings import StudioConfig
 from llmops_studio.db import Database
 from llmops_studio.engine import NodeCatalog
+from llmops_studio.fleet import FleetService
 from llmops_studio.gates import GateService, SuiteStore
 from llmops_studio.nodes import StudioCatalog
 from llmops_studio.runs import (
@@ -24,6 +26,7 @@ from llmops_studio.runs import (
     RunStore,
     ValkeyEventBroker,
 )
+from llmops_studio.system import SystemStatusService
 
 
 class StudioServices:
@@ -34,8 +37,13 @@ class StudioServices:
     ) -> None:
         self.config = config or StudioConfig.from_env()
         self.chat_client = GatewayChatClient.from_env()
+        self.lab_client = LabClient.from_env()
         self.catalog = catalog or StudioCatalog.build(
-            {"chat_client": self.chat_client, "datasets_dir": self.config.datasets_dir}
+            {
+                "chat_client": self.chat_client,
+                "lab_client": self.lab_client,
+                "datasets_dir": self.config.datasets_dir,
+            }
         )
         self.database = Database(self.config.database_url)
         self.audit = AuditLog(self.database)
@@ -53,6 +61,10 @@ class StudioServices:
             self.runs,
             self.runner,
         )
+        self.fleet = FleetService(self.database, self.policy, self.gates)
+        self.system = SystemStatusService(
+            self.config.executor, self.chat_client, self.store
+        )
 
     @property
     def inline(self) -> bool:
@@ -61,6 +73,7 @@ class StudioServices:
     async def close(self) -> None:
         await self.runs.stop()
         await self.chat_client.close()
+        await self.lab_client.close()
         await self.broker.close()
         await self.database.close()
 

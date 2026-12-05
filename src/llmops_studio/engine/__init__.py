@@ -10,6 +10,7 @@ from .errors import (
 )
 from .executor import WorkflowExecutor
 from .models import (
+    NodeDescription,
     NodeRunResult,
     NodeRunStatus,
     NodeSpec,
@@ -20,6 +21,7 @@ from .models import (
     RunResult,
     RunStatus,
     ValidationIssue,
+    ValidationResult,
     Workflow,
     WorkflowEdge,
     WorkflowNode,
@@ -36,6 +38,7 @@ __all__ = [
     "Node",
     "NodeCatalog",
     "NodeConfig",
+    "NodeDescription",
     "NodeOutputError",
     "NodeRunResult",
     "NodeRunStatus",
@@ -50,6 +53,7 @@ __all__ = [
     "RunStatus",
     "UnknownNodeTypeError",
     "ValidationIssue",
+    "ValidationResult",
     "Workflow",
     "WorkflowEdge",
     "WorkflowExecutor",

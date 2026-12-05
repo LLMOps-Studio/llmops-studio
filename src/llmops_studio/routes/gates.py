@@ -1,9 +1,9 @@
-"""Gate runs: ``/api/v1/.../versions/{n}/gates``, ``/api/v1/gates/{id}``."""
+"""Gate runs and suites: ``/api/v1/.../gates``, ``/api/v1/gates``, ``/api/v1/suites``."""
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 
 from llmops_studio.auth import Authenticator
-from llmops_studio.gates import GateRequest, GateRunRecord, GateService
+from llmops_studio.gates import GateRequest, GateRunRecord, GateService, SuiteDetail
 
 VERSION = "/teams/{team}/agents/{agent}/versions/{number}"
 
@@ -16,8 +16,10 @@ class GateRoutes:
         routes = [
             (VERSION + "/gates", self.start, "POST", GateRunRecord, 202),
             (VERSION + "/gates", self.list_gates, "GET", list[GateRunRecord], 200),
+            ("/gates", self.recent_gates, "GET", list[GateRunRecord], 200),
             ("/gates/{gate_id}", self.get_gate, "GET", GateRunRecord, 200),
             ("/suites", self.list_suites, "GET", list[str], 200),
+            ("/suites/{name}", self.get_suite, "GET", SuiteDetail, 200),
         ]
         for path, endpoint, method, model, status in routes:
             self.router.add_api_route(
@@ -44,9 +46,19 @@ class GateRoutes:
             await self._auth.principal(request), team, agent, number
         )
 
+    async def recent_gates(
+        self, request: Request, limit: int = Query(default=50, ge=1, le=200)
+    ) -> list[GateRunRecord]:
+        return await self._service.recent(await self._auth.principal(request), limit)
+
     async def get_gate(self, gate_id: int, request: Request) -> GateRunRecord:
         return await self._service.get(await self._auth.principal(request), gate_id)
 
     async def list_suites(self, request: Request) -> list[str]:
         await self._auth.principal(request)
         return self._service.suite_names()
+
+    async def get_suite(self, name: str, request: Request) -> SuiteDetail:
+        """The suite file, parsed, with the hash that gate results carry."""
+        await self._auth.principal(request)
+        return self._service.suite(name)

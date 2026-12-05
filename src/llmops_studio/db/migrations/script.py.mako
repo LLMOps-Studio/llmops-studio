@@ -15,6 +15,7 @@ branch_labels = ${repr(branch_labels)}
 depends_on = ${repr(depends_on)}
 
 
+# Alembic calls the module-level upgrade() and downgrade() of each revision.
 def upgrade() -> None:
     ${upgrades if upgrades else "pass"}
 
