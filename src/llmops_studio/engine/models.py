@@ -57,6 +57,13 @@ class NodeSpec(BaseModel):
         return next((port for port in self.outputs if port.name == name), None)
 
 
+class NodeDescription(NodeSpec):
+    """A node type as ``GET /api/v1/nodes`` gives it: the spec and the JSON
+    Schema of its config, for the palette and the config form."""
+
+    config_schema: dict[str, Any]
+
+
 class WorkflowNode(BaseModel):
     id: str
     type: str
@@ -91,6 +98,11 @@ class ValidationIssue(BaseModel):
     message: str
     node: str | None = None
     port: str | None = None
+
+
+class ValidationResult(BaseModel):
+    valid: bool
+    issues: list[ValidationIssue]
 
 
 class NodeRunStatus(str, Enum):

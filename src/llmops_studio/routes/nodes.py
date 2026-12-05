@@ -7,7 +7,8 @@ from fastapi import APIRouter, Request
 from llmops_studio.auth import Authenticator
 from llmops_studio.engine import (
     NodeCatalog,
-    ValidationIssue,
+    NodeDescription,
+    ValidationResult,
     Workflow,
     WorkflowValidator,
 )
@@ -23,9 +24,17 @@ class NodeRoutes:
         self._auth = authenticator
         self._validator = WorkflowValidator(catalog)
         self.router = APIRouter(prefix="/api/v1", tags=["nodes"])
-        self.router.add_api_route("/nodes", self.list_nodes, methods=["GET"])
         self.router.add_api_route(
-            "/workflows/validate", self.validate_workflow, methods=["POST"]
+            "/nodes",
+            self.list_nodes,
+            methods=["GET"],
+            response_model=list[NodeDescription],
+        )
+        self.router.add_api_route(
+            "/workflows/validate",
+            self.validate_workflow,
+            methods=["POST"],
+            response_model=ValidationResult,
         )
 
     async def list_nodes(self, request: Request) -> list[dict[str, Any]]:
@@ -36,7 +45,7 @@ class NodeRoutes:
 
     async def validate_workflow(
         self, workflow: Workflow, request: Request
-    ) -> dict[str, Any]:
+    ) -> ValidationResult:
         await self._auth.principal(request)
-        issues: list[ValidationIssue] = self._validator.validate(workflow)
-        return {"valid": not issues, "issues": [issue.model_dump() for issue in issues]}
+        issues = self._validator.validate(workflow)
+        return ValidationResult(valid=not issues, issues=issues)
