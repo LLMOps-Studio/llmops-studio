@@ -12,7 +12,7 @@ def test_health_check():
 
 
 def test_old_engine_routes_are_gone():
-    for path in ("/api/v1/projects", "/api/v1/models", "/api/v1/dashboard"):
+    for path in ("/api/v1/projects", "/api/v1/run-dag", "/api/v1/dashboard"):
         assert client.get(path).status_code == 404
 
 
