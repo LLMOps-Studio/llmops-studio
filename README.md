@@ -258,6 +258,17 @@ All paths start with `/api/v1`. `{agent}` is `/teams/{team}/agents/{agent}` and 
 | `GATEWAY_URL` | `OLLAMA_HOST`, else `http://localhost:8080` | URL of llmops-gateway. |
 | `CORS_ALLOWED_ORIGINS` | `localhost:5173`, `localhost:3000` | Origins of the UI. |
 
+### Database migrations
+
+studio-core applies the Alembic migrations at start. In a checkout, use the `alembic` command. It reads `alembic.ini` and the database URL from `STUDIO_DATABASE_URL`.
+
+```bash
+alembic upgrade head
+alembic revision --autogenerate --rev-id 0004 -m "add column x"
+```
+
+`tests/test_migrations.py` fails when the tables and the migrations differ.
+
 ## Old DAG engine
 
 The first engine of the studio runs a graph of lab nodes from the canvas (`POST /api/v1/run-dag`, `/projects`, `/models`, `/dashboard`). These routes import all five labs: install the `labs` extra. Phase C moves the canvas to the new run API and removes these routes.

@@ -1,7 +1,9 @@
-"""Applies the Alembic migrations, without an alembic.ini file.
+"""Applies the Alembic migrations from the installed package.
 
 studio-core calls ``Migrator.upgrade`` at start, so a new or old database
-always has the latest schema. From a shell: ``python -m llmops_studio.db``.
+always has the latest schema. An installed package has no alembic.ini, so
+the config is built here; it points to the same migrations folder. In a
+checkout, use the ``alembic`` command with alembic.ini.
 """
 
 from pathlib import Path
@@ -22,7 +24,3 @@ class Migrator:
         """Blocking. The migration environment runs its own event loop, so an
         async caller runs this in a thread (``asyncio.to_thread``)."""
         command.upgrade(self.config, revision)
-
-    def revision(self, message: str) -> None:
-        """Generate a new migration from the difference to the tables."""
-        command.revision(self.config, message=message, autogenerate=True)
