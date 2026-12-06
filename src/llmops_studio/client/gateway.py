@@ -48,6 +48,15 @@ class GatewayChatClient:
         except (httpx.HTTPError, ValueError):
             return None
 
+    async def metrics(self) -> str | None:
+        """The gateway's Prometheus text, or None when it does not answer."""
+        try:
+            response = await self._client.get("/metrics", timeout=5.0)
+            response.raise_for_status()
+            return response.text
+        except httpx.HTTPError:
+            return None
+
     async def models(self) -> list[str] | None:
         """Model names that the gateway serves, or None when it does not
         answer. The OpenAI-compatible list includes the aliases."""
