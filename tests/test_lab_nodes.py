@@ -71,6 +71,33 @@ class TestLabNodes:
         )
         assert json.loads(labs.requests[0].content) == {"prompt_version": "v2"}
 
+    def test_model_and_schema_fields_go_to_the_lab(self, labs):
+        fields = [
+            {"name": "order_id", "description": "e.g. ORD-1"},
+            {"name": "urgency", "type": "enum", "enum_values": ["low", "high"]},
+        ]
+        self.run(
+            labs,
+            WorkflowNode(
+                id="memory",
+                type="memory_chat",
+                config={"message": "hi", "model": "groq-qwen3.8-27b"},
+            ),
+        )
+        self.run(
+            labs,
+            WorkflowNode(
+                id="extract",
+                type="schema_extract",
+                config={"raw_text": "x", "schema_fields": fields},
+            ),
+        )
+
+        assert json.loads(labs.requests[0].content)["model"] == "groq-qwen3.8-27b"
+        sent = json.loads(labs.requests[1].content)["schema_fields"]
+        assert sent[1]["type"] == "enum"
+        assert sent[0]["required"] is True
+
     def test_lab_error_fails_the_node_with_its_reason(self, labs):
         result = self.run(
             labs,

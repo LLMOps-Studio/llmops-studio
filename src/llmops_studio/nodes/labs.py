@@ -4,6 +4,7 @@ The request comes from the node config, so the canvas can build the form
 from the config schema. The labs run as their own services.
 """
 
+from enum import StrEnum
 from typing import Any, ClassVar
 
 from pydantic import Field
@@ -39,7 +40,34 @@ class LabNode(Node):
         )
 
 
-class CodeReviewConfig(NodeConfig):
+class LabModelConfig(NodeConfig):
+    """Config of a lab node that calls one model."""
+
+    model: str | None = Field(
+        default=None, description="A model of the gateway. Empty: the lab default"
+    )
+
+
+class SchemaFieldType(StrEnum):
+    STRING = "string"
+    INTEGER = "integer"
+    NUMBER = "number"
+    BOOLEAN = "boolean"
+    STRING_LIST = "array"
+    ENUM = "enum"
+
+
+class SchemaField(NodeConfig):
+    """One field of an extraction schema, as the schema lab takes it."""
+
+    name: str = Field(min_length=1, description="e.g. order_id")
+    type: SchemaFieldType = SchemaFieldType.STRING
+    description: str = ""
+    required: bool = True
+    enum_values: list[str] | None = None
+
+
+class CodeReviewConfig(LabModelConfig):
     code_snippet: str = Field(min_length=1, description="Code or a unified diff")
 
 
@@ -55,8 +83,12 @@ class CodeReviewNode(LabNode):
     config: CodeReviewConfig
 
 
-class SchemaExtractConfig(NodeConfig):
+class SchemaExtractConfig(LabModelConfig):
     raw_text: str = Field(min_length=1, description="Text to extract from")
+    schema_fields: list[SchemaField] | None = Field(
+        default=None,
+        description="The fields to extract. Empty: the lab's built-in CV schema",
+    )
 
 
 class SchemaExtractNode(LabNode):
@@ -71,7 +103,7 @@ class SchemaExtractNode(LabNode):
     config: SchemaExtractConfig
 
 
-class MemoryChatConfig(NodeConfig):
+class MemoryChatConfig(LabModelConfig):
     session_id: str = Field(default="studio", min_length=1)
     message: str = Field(min_length=1)
 
@@ -88,7 +120,7 @@ class MemoryChatNode(LabNode):
     config: MemoryChatConfig
 
 
-class PromptEvaluateConfig(NodeConfig):
+class PromptEvaluateConfig(LabModelConfig):
     prompt_version: str = Field(min_length=1, description="e.g. v2")
     custom_template: str | None = Field(
         default=None, description="Empty: the template stored in the lab"
