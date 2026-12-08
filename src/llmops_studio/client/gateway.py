@@ -15,7 +15,14 @@ class GatewayChatClient:
 
     Every model call of a workflow goes through the gateway: it applies the
     API key, rate limits, token caps and the egress policy.
+
+    The latency is the gateway's X-Upstream-Seconds: the time with the
+    provider, without the wait for a rate-limit turn, a concurrency slot or
+    a retry. Without the header (an older gateway), it is the time of the
+    whole call.
     """
+
+    UPSTREAM_SECONDS_HEADER = "X-Upstream-Seconds"
 
     def __init__(
         self,
@@ -85,7 +92,7 @@ class GatewayChatClient:
                 "stream": False,
             },
         )
-        latency_s = time.perf_counter() - started
+        latency_s = self.upstream_seconds(response, time.perf_counter() - started)
         response.raise_for_status()
         body = response.json()
         usage = body.get("usage") or {}
@@ -95,6 +102,14 @@ class GatewayChatClient:
             prompt_tokens=usage.get("prompt_tokens"),
             completion_tokens=usage.get("completion_tokens"),
         )
+
+    @classmethod
+    def upstream_seconds(cls, response: httpx.Response, elapsed_s: float) -> float:
+        """The gateway's upstream time, or ``elapsed_s`` without the header."""
+        try:
+            return float(response.headers[cls.UPSTREAM_SECONDS_HEADER])
+        except (KeyError, ValueError):
+            return elapsed_s
 
     async def close(self) -> None:
         await self._client.aclose()
