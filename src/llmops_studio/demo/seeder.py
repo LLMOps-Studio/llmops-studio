@@ -6,8 +6,10 @@ work. It can run again: what exists stays as it is.
     python -m llmops_studio.demo
 
 Settings: STUDIO_URL (default http://localhost:8000), STUDIO_ADMIN_USERNAME,
-STUDIO_ADMIN_PASSWORD and STUDIO_DEMO_PASSWORD (the password of the demo
-users; local demos only).
+STUDIO_ADMIN_PASSWORD, STUDIO_DEMO_PASSWORD (the password of the demo
+users; local demos only) and STUDIO_DEMO_MODEL (a gateway model name for
+all demo versions, for example a Groq alias; default: the models in
+demo.yaml).
 """
 
 import os
@@ -39,6 +41,8 @@ class DemoSeeder:
         data = DemoData.model_validate(
             yaml.safe_load(cls.DATA.read_text(encoding="utf-8"))
         )
+        if model := os.getenv("STUDIO_DEMO_MODEL"):
+            data = data.with_model(model)
         password = os.getenv("STUDIO_DEMO_PASSWORD", cls.DEFAULT_PASSWORD)
         return cls(http, password, data)
 

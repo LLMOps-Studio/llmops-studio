@@ -24,3 +24,12 @@ class TestDemoSeeder:
             viewer = TestClient(admin.app)
             StudioTestClient.sign_in(viewer, "vic", "a-long-password-1")
             assert viewer.get("/api/v1/prompts").json()[0]["name"] == "refund-answer"
+
+    def test_with_model_sets_every_version_model(self):
+        data = DemoData.model_validate(yaml.safe_load(DemoSeeder.DATA.read_text()))
+
+        changed = data.with_model("groq-llama-3.1-8b")
+
+        specs = [spec for agent in changed.agents for spec in agent.versions]
+        assert specs and all(spec["model"] == "groq-llama-3.1-8b" for spec in specs)
+        assert data.agents[0].versions[0]["model"] == "llama3.2:3b"
