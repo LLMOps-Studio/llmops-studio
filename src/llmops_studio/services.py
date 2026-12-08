@@ -7,6 +7,7 @@ a run executes with the same catalog, store, finishers and events in both.
 from llmops_studio.agents import RegistryService
 from llmops_studio.audit import AuditLog
 from llmops_studio.auth import AccessPolicy, AuthService
+from llmops_studio.catalog import DatasetCatalog, PromptCatalog
 from llmops_studio.client.gateway import GatewayChatClient
 from llmops_studio.client.labs import LabClient
 from llmops_studio.config.settings import StudioConfig
@@ -15,6 +16,7 @@ from llmops_studio.engine import NodeCatalog
 from llmops_studio.fleet import FleetService
 from llmops_studio.gates import GateService, SuiteStore
 from llmops_studio.nodes import StudioCatalog
+from llmops_studio.observability import ObservabilityService
 from llmops_studio.runs import (
     CeleryLauncher,
     InlineLauncher,
@@ -54,13 +56,13 @@ class StudioServices:
         self.broker = self._broker()
         self.runner = RunRunner(self.catalog, self.store, self.broker)
         self.runs = RunService(self.catalog, self.store, self._launcher())
+        self.suites = SuiteStore(self.config.suites_dir, self.config.datasets_dir)
         self.gates = GateService(
-            self.database,
-            self.policy,
-            SuiteStore(self.config.suites_dir, self.config.datasets_dir),
-            self.runs,
-            self.runner,
+            self.database, self.policy, self.suites, self.runs, self.runner
         )
+        self.datasets = DatasetCatalog(self.suites, self.config.datasets_dir)
+        self.prompts = PromptCatalog(self.database, self.policy)
+        self.observability = ObservabilityService(self.chat_client, self.store)
         self.fleet = FleetService(self.database, self.policy, self.gates)
         self.system = SystemStatusService(
             self.config.executor, self.chat_client, self.store
