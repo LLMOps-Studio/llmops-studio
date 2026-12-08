@@ -152,7 +152,11 @@ The studio compiles a suite into a normal workflow and runs it. The gate node of
 | `NOT_ENOUGH_DATA` | The sample is too small for the checks to decide. |
 | `ERROR` | The run stopped before the gate node. |
 
-The suite hash includes the bytes of the dataset. Thus a change to the data runs the gate again. A nightly job runs the gate of each production version at `STUDIO_NIGHTLY_HOUR_UTC`.
+The suite hash includes the bytes of the dataset. Thus a change to the data runs the gate again.
+
+**Gate settings of an agent.** A lead can give an agent its own suite, an uploaded dataset version and stricter thresholds (`PUT {agent}/gate-settings`). A threshold can only go up, and a p95 limit only down; a looser value gets HTTP 422. An uploaded dataset must have the fields of the suite. The suite hash then includes the sha256 of the uploaded version and the changed thresholds, so a gate after a change does not reuse an earlier result.
+
+**Datasets and prompts of a project.** Uploads are immutable: every change is a new version, stored once under its sha256 in `STUDIO_UPLOADS_DIR`. A JSONL dataset is UTF-8, at most 10 MB and 20,000 rows, one JSON object per line; a corpus is a PDF or a text file of at most 10 MB. Stage 1 has one project, `personal`; migration 0005 creates it. A nightly job runs the gate of each production version at `STUDIO_NIGHTLY_HOUR_UTC`.
 
 ## CLI: llmops gate
 
@@ -242,7 +246,12 @@ All paths start with `/api/v1`. `{agent}` is `/teams/{team}/agents/{agent}` and 
 | `GET /suites`, `GET /suites/{name}` | signed in | Suite names, a parsed suite with its hash. |
 | `GET /system/status`, `GET /models` | signed in | Gateway, executor and run queue; models of the gateway. |
 | `GET /datasets`, `GET /datasets/sample?path=` | signed in | Dataset files with item count, sha256 and the suites that read them; the first rows of one file. |
-| `GET /prompts` | `version.read` | The prompts of the agent versions, with their variables and the versions that use them. |
+| `GET, POST /assets`, `GET /assets/{id}` | signed in / `asset.write` | Datasets (JSONL) and corpora (PDF, TXT) of the project with their versions. `POST` is a multipart upload; it gives version 1. |
+| `POST /assets/{id}/versions`, `POST /assets/{id}/rows` | `asset.write` | A new version from a file, or from edited rows. The same content gives the existing version (`created: false`). |
+| `GET /assets/{id}/versions/{n}/rows` | signed in | The rows of one dataset version. |
+| `GET, POST /prompts`, `GET /prompts/{id}`, `POST /prompts/{id}/versions` | signed in / `asset.write` | The prompt store: saved prompts with immutable versions and the agent versions that use each. |
+| `GET /prompts/in-use` | `version.read` | The prompts in the specs of agent versions. |
+| `GET, PUT {agent}/gate-settings` | `agent.read` / `agent.update` | The suite, dataset version and stricter thresholds of the agent's gates. |
 | `GET /observability` | signed in | Latency p50/p95/p99, TTFT, tokens and rejections per key and model, from the gateway metrics. |
 | `POST /runs`, `GET /runs`, `GET /runs/{id}` | `run.create` / `run.read` | Workflow runs. |
 | `GET /runs/{id}/events` | `run.read` | Server-sent events of a run. |
@@ -265,7 +274,8 @@ Swagger UI is at `/docs`. Click **Authorize** and paste an API key: a bearer key
 | `STUDIO_EXECUTOR` | `inline` | `inline` or `celery`. |
 | `VALKEY_URL` | `redis://localhost:6379/0` | Celery broker and run events. |
 | `STUDIO_NIGHTLY_HOUR_UTC` | `2` | Hour of the nightly gates. |
-| `STUDIO_SUITES_DIR`, `STUDIO_DATASETS_DIR` | `suites`, `datasets` | Suite files and datasets. |
+| `STUDIO_SUITES_DIR`, `STUDIO_DATASETS_DIR` | `suites`, `datasets` | Suite files and their datasets (in git). |
+| `STUDIO_UPLOADS_DIR` | `uploads` | Uploaded datasets and corpora, one file per sha256. studio-core and the workers must share it. |
 | `GATEWAY_URL` | `OLLAMA_HOST`, else `http://localhost:8080` | URL of llmops-gateway. |
 | `REVIEW_LAB_URL`, `MEMORY_LAB_URL`, `SCHEMA_LAB_URL`, `PROMPT_LAB_URL`, `RAG_LAB_URL` | `http://<lab service>:8000` | URLs of the lab services for the lab nodes. |
 | `CORS_ALLOWED_ORIGINS` | `localhost:5173`, `localhost:3000` | Origins of the UI. |
