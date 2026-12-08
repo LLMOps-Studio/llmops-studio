@@ -8,6 +8,8 @@ from typing import Any
 
 from pydantic import Field, model_validator
 
+from llmops_studio.assets.models import MediaType
+from llmops_studio.assets.storage import UploadStorage
 from llmops_studio.engine import Node, NodeConfig, NodeSpec, Port, PortType, RunContext
 
 from .payloads import Dataset, DatasetItem, ModelRef, PromptTemplate
@@ -15,13 +17,21 @@ from .payloads import Dataset, DatasetItem, ModelRef, PromptTemplate
 
 class DatasetLoaderConfig(NodeConfig):
     # Path under the datasets folder: a JSON list or a JSONL file of objects.
-    path: str
+    path: str = ""
+    # An uploaded dataset version; when set, the node reads it, not ``path``.
+    sha256: str | None = None
     name: str = ""
     version: str = "1"
     id_field: str = "id"
     expected_field: str | None = None
     # Fields given to the prompt template. Empty: every other field.
     fields: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check_source(self) -> "DatasetLoaderConfig":
+        if not self.path and not self.sha256:
+            raise ValueError("set path or sha256")
+        return self
 
 
 class DatasetLoaderNode(Node):
@@ -39,7 +49,11 @@ class DatasetLoaderNode(Node):
     config: DatasetLoaderConfig
 
     async def run(self, inputs: dict[str, Any], context: RunContext) -> dict[str, Any]:
-        path = self._resolve(self.config.path)
+        path = (
+            self._upload(self.config.sha256)
+            if self.config.sha256
+            else self._resolve(self.config.path)
+        )
         records = self._read(path)
         items = [self._item(index, record) for index, record in enumerate(records)]
         canonical = json.dumps(
@@ -63,6 +77,13 @@ class DatasetLoaderNode(Node):
             )
         if not path.is_file():
             raise FileNotFoundError(f"dataset '{relative}' does not exist")
+        return path
+
+    def _upload(self, sha256: str) -> Path:
+        storage = UploadStorage(self.resources.get("uploads_dir", "uploads"))
+        path = storage.path(sha256, MediaType.JSONL)
+        if not path.is_file():
+            raise FileNotFoundError(f"uploaded dataset {sha256[:12]} does not exist")
         return path
 
     @staticmethod

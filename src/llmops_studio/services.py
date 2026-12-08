@@ -5,6 +5,8 @@ a run executes with the same catalog, store, finishers and events in both.
 """
 
 from llmops_studio.agents import RegistryService
+from llmops_studio.assets import UploadStorage
+from llmops_studio.assets.service import AssetService
 from llmops_studio.audit import AuditLog
 from llmops_studio.auth import AccessPolicy, AuthService
 from llmops_studio.catalog import DatasetCatalog, PromptCatalog
@@ -14,9 +16,10 @@ from llmops_studio.config.settings import StudioConfig
 from llmops_studio.db import Database
 from llmops_studio.engine import NodeCatalog
 from llmops_studio.fleet import FleetService
-from llmops_studio.gates import GateService, SuiteStore
+from llmops_studio.gates import GateService, GateSettingsService, SuiteStore
 from llmops_studio.nodes import StudioCatalog
 from llmops_studio.observability import ObservabilityService
+from llmops_studio.prompts import PromptStore
 from llmops_studio.runs import (
     CeleryLauncher,
     InlineLauncher,
@@ -45,6 +48,7 @@ class StudioServices:
                 "chat_client": self.chat_client,
                 "lab_client": self.lab_client,
                 "datasets_dir": self.config.datasets_dir,
+                "uploads_dir": self.config.uploads_dir,
             }
         )
         self.database = Database(self.config.database_url)
@@ -57,11 +61,24 @@ class StudioServices:
         self.runner = RunRunner(self.catalog, self.store, self.broker)
         self.runs = RunService(self.catalog, self.store, self._launcher())
         self.suites = SuiteStore(self.config.suites_dir, self.config.datasets_dir)
+        self.gate_settings = GateSettingsService(
+            self.database, self.policy, self.suites
+        )
         self.gates = GateService(
-            self.database, self.policy, self.suites, self.runs, self.runner
+            self.database,
+            self.policy,
+            self.suites,
+            self.runs,
+            self.runner,
+            self.gate_settings,
         )
         self.datasets = DatasetCatalog(self.suites, self.config.datasets_dir)
         self.prompts = PromptCatalog(self.database, self.policy)
+        self.prompt_store = PromptStore(self.database, self.policy)
+        self.storage = UploadStorage(self.config.uploads_dir)
+        self.assets = AssetService(
+            self.database, self.policy, self.storage, self.suites
+        )
         self.observability = ObservabilityService(self.chat_client, self.store)
         self.fleet = FleetService(self.database, self.policy, self.gates)
         self.system = SystemStatusService(

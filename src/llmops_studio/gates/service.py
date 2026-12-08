@@ -22,6 +22,7 @@ from llmops_studio.errors import ConflictError, NotFoundError, StudioError
 from llmops_studio.runs import RunFinisher, RunRequest, RunRunner, RunService
 
 from .models import GateRequest, GateRunRecord, GateSummary, SuiteDetail
+from .settings import GateSettingsService
 from .suites import SuiteCompiler, SuiteStore
 from .summary import GateSummarizer
 
@@ -46,10 +47,12 @@ class GateService(RunFinisher):
         suites: SuiteStore,
         runs: RunService,
         runner: RunRunner,
+        settings: GateSettingsService | None = None,
     ) -> None:
         self._database = database
         self._policy = policy
         self._suites = suites
+        self._settings = settings or GateSettingsService(database, policy, suites)
         self._runs = runs
         self._summarizer = GateSummarizer()
         runner.add_finisher(self)
@@ -68,8 +71,12 @@ class GateService(RunFinisher):
             agent = await RegistryService.find_agent(session, team, agent_slug)
             version = await RegistryService.find_version(session, agent, number)
             baseline = await self._baseline(session, agent, version, request.baseline)
+            # The agent's settings change its own suite only.
+            if request.suite in ("", self._settings.suite_name(agent)):
+                suite = await self._settings.effective(session, agent)
+            else:
+                suite = self._suites.load(request.suite)
 
-        suite = self._suites.load(request.suite or agent.type)
         suite_hash = self._suites.suite_hash(suite)
         if not request.force:
             reused = await self._reusable(version, baseline, suite_hash)

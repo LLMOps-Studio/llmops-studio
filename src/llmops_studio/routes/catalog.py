@@ -1,4 +1,4 @@
-"""Datasets, prompts and observability: ``/api/v1/datasets`` and more."""
+"""Datasets and observability: ``/api/v1/datasets`` and more."""
 
 from fastapi import APIRouter, Query, Request
 
@@ -7,8 +7,6 @@ from llmops_studio.catalog import (
     DatasetCatalog,
     DatasetSample,
     DatasetSummary,
-    PromptCatalog,
-    PromptEntry,
 )
 from llmops_studio.observability import ObservabilityReport, ObservabilityService
 
@@ -17,12 +15,10 @@ class CatalogRoutes:
     def __init__(
         self,
         datasets: DatasetCatalog,
-        prompts: PromptCatalog,
         observability: ObservabilityService,
         authenticator: Authenticator,
     ) -> None:
         self._datasets = datasets
-        self._prompts = prompts
         self._observability = observability
         self._auth = authenticator
         self.router = APIRouter(prefix="/api/v1", tags=["catalog"])
@@ -37,9 +33,6 @@ class CatalogRoutes:
             self.sample,
             methods=["GET"],
             response_model=DatasetSample,
-        )
-        self.router.add_api_route(
-            "/prompts", self.prompts, methods=["GET"], response_model=list[PromptEntry]
         )
         self.router.add_api_route(
             "/observability",
@@ -63,10 +56,6 @@ class CatalogRoutes:
         """The first rows of one dataset."""
         await self._auth.principal(request)
         return self._datasets.sample(path, limit)
-
-    async def prompts(self, request: Request) -> list[PromptEntry]:
-        """The prompts of the agent versions the user can read."""
-        return await self._prompts.all(await self._auth.principal(request))
 
     async def observability(self, request: Request) -> ObservabilityReport:
         """Gateway latency percentiles by key and model, token counts,

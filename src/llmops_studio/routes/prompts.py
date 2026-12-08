@@ -1,0 +1,71 @@
+"""The prompt store of the project: ``/api/v1/prompts``."""
+
+from fastapi import APIRouter, Request
+
+from llmops_studio.auth import Authenticator
+from llmops_studio.catalog import PromptCatalog, PromptEntry
+from llmops_studio.prompts import (
+    PromptCreate,
+    PromptDetail,
+    PromptRecord,
+    PromptStore,
+    PromptText,
+    PromptVersionCreated,
+)
+
+
+class PromptRoutes:
+    def __init__(
+        self, store: PromptStore, in_use: PromptCatalog, authenticator: Authenticator
+    ) -> None:
+        self._store = store
+        self._in_use = in_use
+        self._auth = authenticator
+        self.router = APIRouter(prefix="/api/v1/prompts", tags=["prompts"])
+        routes = [
+            ("", self.list_prompts, "GET", list[PromptRecord], 200),
+            ("", self.create, "POST", PromptDetail, 201),
+            ("/in-use", self.in_use, "GET", list[PromptEntry], 200),
+            ("/{prompt_id}", self.get_prompt, "GET", PromptDetail, 200),
+            (
+                "/{prompt_id}/versions",
+                self.add_version,
+                "POST",
+                PromptVersionCreated,
+                201,
+            ),
+        ]
+        for path, endpoint, method, model, status in routes:
+            self.router.add_api_route(
+                path,
+                endpoint,
+                methods=[method],
+                response_model=model,
+                status_code=status,
+            )
+
+    async def list_prompts(self, request: Request) -> list[PromptRecord]:
+        """The saved prompts with their newest version."""
+        await self._auth.principal(request)
+        return await self._store.all()
+
+    async def create(self, body: PromptCreate, request: Request) -> PromptDetail:
+        """A new prompt with its first version."""
+        return await self._store.create(await self._auth.principal(request), body)
+
+    async def in_use(self, request: Request) -> list[PromptEntry]:
+        """The prompts in the specs of the agent versions the user can read."""
+        return await self._in_use.all(await self._auth.principal(request))
+
+    async def get_prompt(self, prompt_id: int, request: Request) -> PromptDetail:
+        await self._auth.principal(request)
+        return await self._store.get(prompt_id)
+
+    async def add_version(
+        self, prompt_id: int, body: PromptText, request: Request
+    ) -> PromptVersionCreated:
+        """A new version; the same text returns the existing one with
+        ``created: false``."""
+        return await self._store.add_version(
+            await self._auth.principal(request), prompt_id, body
+        )

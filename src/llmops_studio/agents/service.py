@@ -19,6 +19,7 @@ from llmops_studio.db.tables import (
     UserRow,
 )
 from llmops_studio.errors import ConflictError, ForbiddenError, NotFoundError
+from llmops_studio.projects import ProjectDirectory
 
 from .models import (
     AgentCreate,
@@ -134,8 +135,10 @@ class RegistryService:
         async with self._database.session() as session, session.begin():
             team = await self.find_team(session, team_slug)
             owner = await self.find_user(session, body.owner) if body.owner else None
+            project = await ProjectDirectory.personal(session)
             agent = AgentRow(
                 team_id=team.id,
+                project_id=project.id,
                 slug=body.slug,
                 type=body.type.value,
                 description=body.description,

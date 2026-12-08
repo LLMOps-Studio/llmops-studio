@@ -1,0 +1,84 @@
+"""Models of the project assets: datasets and corpora with versions."""
+
+from datetime import datetime
+from enum import StrEnum
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+ASSET_NAME = r"^[a-z0-9][a-z0-9._-]{0,99}$"
+
+
+class AssetKind(StrEnum):
+    # A JSONL golden set: one JSON object per line.
+    DATASET = "dataset"
+    # A document for retrieval: PDF or plain text.
+    CORPUS = "corpus"
+
+
+class MediaType(StrEnum):
+    JSONL = "jsonl"
+    PDF = "pdf"
+    TXT = "txt"
+
+
+class CheckedFile(BaseModel):
+    """An upload that passed the rules, ready to store."""
+
+    media_type: MediaType
+    content: bytes
+    rows: int | None
+    fields: list[str]
+
+
+class AssetVersionRecord(BaseModel):
+    # The id that gate settings take as dataset_version_id.
+    id: int
+    number: int
+    sha256: str
+    media_type: MediaType
+    size_bytes: int
+    rows: int | None
+    fields: list[str]
+    note: str
+    created_by: str | None
+    created_at: datetime
+    # "team/agent" of each agent whose gate settings use this version.
+    used_by: list[str] = Field(default_factory=list)
+
+
+class AssetRecord(BaseModel):
+    id: int
+    project: str
+    kind: AssetKind
+    name: str
+    description: str
+    created_at: datetime
+    latest: AssetVersionRecord | None
+    versions: int
+
+
+class AssetDetail(AssetRecord):
+    # Newest first.
+    history: list[AssetVersionRecord]
+
+
+class AssetVersionCreated(AssetVersionRecord):
+    # False: the same content was already a version; nothing was added.
+    created: bool
+
+
+class AssetRows(BaseModel):
+    number: int
+    total: int
+    offset: int
+    rows: list[dict[str, Any]]
+
+
+class RowsVersion(BaseModel):
+    """A new dataset version from rows, e.g. a golden set edited in the UI."""
+
+    rows: list[dict[str, Any]] = Field(min_length=1)
+    note: str = Field(default="", max_length=2000)
+    # Rows must have the fields of this suite, when it is set.
+    suite: str | None = None

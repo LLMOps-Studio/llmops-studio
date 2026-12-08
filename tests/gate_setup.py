@@ -38,12 +38,16 @@ class GateStudio:
         (folder / "suites").mkdir()
         (folder / "suites" / "tickets.yaml").write_text(SUITE, encoding="utf-8")
         models = FakeChatClient(truth)
-        catalog = StudioCatalog.build({"chat_client": models, "datasets_dir": folder})
+        uploads = folder / "uploads"
+        catalog = StudioCatalog.build(
+            {"chat_client": models, "datasets_dir": folder, "uploads_dir": uploads}
+        )
         with StudioTestClient.admin(
             folder,
             catalog,
             datasets_dir=str(folder),
             suites_dir=str(folder / "suites"),
+            uploads_dir=str(uploads),
         ) as (admin, studio):
             admin.post("/api/v1/teams", json={"slug": "support", "name": "Support"})
             admin.post(

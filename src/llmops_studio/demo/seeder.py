@@ -81,7 +81,23 @@ class DemoSeeder:
                 ).json()
                 state = "created" if version["created"] else "exists"
                 log.append(f"{version['ref']}: {state}")
+                log.append(self._save_prompt(spec["prompt"]))
         return log
+
+    def _save_prompt(self, prompt: dict) -> str:
+        """The prompt of a version, also in the prompt store."""
+        text = {"system": prompt.get("system", ""), "template": prompt["template"]}
+        saved = self._check(self._http.get("/api/v1/prompts")).json()
+        existing = next((p for p in saved if p["name"] == prompt["name"]), None)
+        if existing is None:
+            body = {"name": prompt["name"], **text}
+            created = self._check(self._http.post("/api/v1/prompts", json=body)).json()
+            return f"prompt {prompt['name']}@{created['latest']['number']}: created"
+        version = self._check(
+            self._http.post(f"/api/v1/prompts/{existing['id']}/versions", json=text)
+        ).json()
+        state = "created" if version["created"] else "exists"
+        return f"prompt {prompt['name']}@{version['number']}: {state}"
 
     def _create(self, path: str, body: dict, name: str) -> str:
         response = self._http.post(path, json=body)

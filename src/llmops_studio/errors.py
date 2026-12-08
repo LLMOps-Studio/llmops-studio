@@ -45,6 +45,13 @@ class InvalidWorkflowError(StudioError):
     code = "invalid_workflow"
 
 
+class InvalidInputError(StudioError):
+    """A request that is well-formed but breaks a rule, e.g. a bad upload."""
+
+    status = 422
+    code = "invalid_input"
+
+
 class NotFoundError(StudioError):
     status = 404
     code = "not_found"

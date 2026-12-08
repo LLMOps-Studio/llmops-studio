@@ -1,7 +1,7 @@
 """Suites (gate profiles as code) and gate run records."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, ClassVar
 
 from llmops_common.eval.scorer_models import ScorerConfig
 from pydantic import BaseModel, Field, model_validator
@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field, model_validator
 
 class SuiteDataset(BaseModel):
     path: str
+    # An uploaded dataset version: the gate reads this file, not ``path``.
+    sha256: str | None = None
     expected_field: str | None = None
     fields: list[str] = Field(default_factory=list)
 
@@ -27,6 +29,14 @@ class PairedSettings(BaseModel):
 
 class SuiteChecks(BaseModel):
     """Each check that is set here runs; each needs a threshold."""
+
+    RATES: ClassVar[tuple[str, ...]] = (
+        "json_valid",
+        "schema_valid",
+        "enum_valid",
+        "match",
+        "determinism",
+    )
 
     json_valid: RateThreshold | None = None
     schema_valid: RateThreshold | None = None
@@ -135,6 +145,32 @@ class GateRunRecord(BaseModel):
     reused: bool = False
     # None while the gate runs, or when it stopped before the gate node.
     summary: GateSummary | None = None
+
+
+class GateSettings(BaseModel):
+    """What an agent changes in the suite of its type. It can only make
+    the gate stricter: a threshold that loosens the suite is refused."""
+
+    # The suite of the agent's gates; empty: the suite named like its type.
+    suite: str = ""
+    # An uploaded dataset version instead of the suite's own file.
+    dataset_version_id: int | None = None
+    # Rate check -> min_ci_lower, at least the suite's value.
+    rates: dict[str, float] = Field(default_factory=dict)
+    # At most the suite's value.
+    p95_max_s: float | None = Field(default=None, gt=0)
+
+
+class GateSettingsView(BaseModel):
+    suite: str
+    settings: GateSettings
+    # The thresholds of the suite file, to show next to the settings.
+    suite_rates: dict[str, float]
+    suite_p95_max_s: float | None
+    # Fields that a dataset of this suite needs.
+    required_fields: list[str]
+    # "name@number" of the uploaded dataset, or the suite's file path.
+    dataset: str
 
 
 class SuiteDetail(BaseModel):

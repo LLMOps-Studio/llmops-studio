@@ -149,6 +149,20 @@ class MembershipRow(Base):
     role: Mapped[str] = mapped_column(String(20))
 
 
+class ProjectRow(Base):
+    """A workspace of agents, datasets and prompts. Stage 1 has one: the
+    "personal" project that the migration creates."""
+
+    __tablename__ = "projects"
+
+    PERSONAL: ClassVar[str] = "personal"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    slug: Mapped[str] = mapped_column(String(64), unique=True)
+    name: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime]
+
+
 class AgentRow(Base):
     __tablename__ = "agents"
     __table_args__ = (UniqueConstraint("team_id", "slug"),)
@@ -157,6 +171,9 @@ class AgentRow(Base):
     team_id: Mapped[int] = mapped_column(
         ForeignKey("teams.id", ondelete="CASCADE"), index=True
     )
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), index=True
+    )
     slug: Mapped[str] = mapped_column(String(64))
     type: Mapped[str] = mapped_column(String(20), index=True)
     description: Mapped[str] = mapped_column(Text, default="")
@@ -164,6 +181,8 @@ class AgentRow(Base):
         ForeignKey("users.id", ondelete="SET NULL")
     )
     on_call: Mapped[str] = mapped_column(String(200), default="")
+    # GateSettings: the dataset version and the tightened thresholds.
+    gate_settings: Mapped[dict[str, Any] | None]
     created_at: Mapped[datetime]
 
 
@@ -215,6 +234,90 @@ class GateRunRow(Base):
         ForeignKey("users.id", ondelete="SET NULL")
     )
     created_at: Mapped[datetime] = mapped_column(index=True)
+
+
+class AssetRow(Base):
+    """A dataset or a corpus of a project. Its content is in its versions."""
+
+    __tablename__ = "assets"
+    __table_args__ = (UniqueConstraint("project_id", "kind", "name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(20), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime]
+
+
+class AssetVersionRow(Base):
+    """An immutable file of an asset, stored under its sha256."""
+
+    __tablename__ = "asset_versions"
+    __table_args__ = (
+        UniqueConstraint("asset_id", "number"),
+        UniqueConstraint("asset_id", "sha256"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    asset_id: Mapped[int] = mapped_column(
+        ForeignKey("assets.id", ondelete="CASCADE"), index=True
+    )
+    number: Mapped[int]
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    media_type: Mapped[str] = mapped_column(String(10))
+    size_bytes: Mapped[int]
+    # Rows of a JSONL file; None for a document.
+    rows: Mapped[int | None]
+    # Keys that every row has; empty for a document.
+    fields: Mapped[list[str]] = mapped_column(JSON)
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime]
+
+
+class PromptRow(Base):
+    __tablename__ = "prompts"
+    __table_args__ = (UniqueConstraint("project_id", "name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime]
+
+
+class PromptVersionRow(Base):
+    """An immutable prompt text. The same text gives the same version."""
+
+    __tablename__ = "prompt_versions"
+    __table_args__ = (
+        UniqueConstraint("prompt_id", "number"),
+        UniqueConstraint("prompt_id", "content_hash"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    prompt_id: Mapped[int] = mapped_column(
+        ForeignKey("prompts.id", ondelete="CASCADE"), index=True
+    )
+    number: Mapped[int]
+    system: Mapped[str] = mapped_column(Text, default="")
+    template: Mapped[str] = mapped_column(Text)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime]
 
 
 class AuditRow(Base):

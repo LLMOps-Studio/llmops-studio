@@ -17,6 +17,8 @@ roles:
       - version.stage_candidate
       - gate.run
       - run.create
+      # Datasets, corpora and prompts of the project.
+      - asset.write
   lead:
     extends: engineer
     permissions:

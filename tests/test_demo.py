@@ -23,7 +23,10 @@ class TestDemoSeeder:
             assert sorted(v["number"] for v in versions) == [1, 2]
             viewer = TestClient(admin.app)
             StudioTestClient.sign_in(viewer, "vic", "a-long-password-1")
-            assert viewer.get("/api/v1/prompts").json()[0]["name"] == "refund-answer"
+            in_use = viewer.get("/api/v1/prompts/in-use").json()
+            assert in_use[0]["name"] == "refund-answer"
+            saved = viewer.get("/api/v1/prompts").json()
+            assert [(p["name"], p["versions"]) for p in saved] == [("refund-answer", 2)]
 
     def test_with_model_sets_every_version_model(self):
         data = DemoData.model_validate(yaml.safe_load(DemoSeeder.DATA.read_text()))

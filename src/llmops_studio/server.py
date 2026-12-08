@@ -26,11 +26,13 @@ from llmops_studio.errors import StudioError
 from llmops_studio.routes import (
     AdminRoutes,
     AgentRoutes,
+    AssetRoutes,
     AuthRoutes,
     CatalogRoutes,
     FleetRoutes,
     GateRoutes,
     NodeRoutes,
+    PromptRoutes,
     RunRoutes,
     SystemRoutes,
 )
@@ -84,11 +86,11 @@ class StudioApp(StudioServices):
             AuthRoutes(self.auth, self.authenticator, self.policy),
             AdminRoutes(self.auth, self.audit, self.authenticator, self.policy),
             AgentRoutes(self.registry, self.authenticator),
-            GateRoutes(self.gates, self.authenticator),
+            GateRoutes(self.gates, self.gate_settings, self.authenticator),
             FleetRoutes(self.fleet, self.authenticator),
-            CatalogRoutes(
-                self.datasets, self.prompts, self.observability, self.authenticator
-            ),
+            CatalogRoutes(self.datasets, self.observability, self.authenticator),
+            AssetRoutes(self.assets, self.authenticator),
+            PromptRoutes(self.prompt_store, self.prompts, self.authenticator),
             NodeRoutes(self.catalog, self.authenticator),
             RunRoutes(self.runs, self.stream, self.authenticator, self.policy),
         ):

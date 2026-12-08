@@ -3,14 +3,29 @@
 from fastapi import APIRouter, Query, Request
 
 from llmops_studio.auth import Authenticator
-from llmops_studio.gates import GateRequest, GateRunRecord, GateService, SuiteDetail
+from llmops_studio.gates import (
+    GateRequest,
+    GateRunRecord,
+    GateService,
+    GateSettings,
+    GateSettingsService,
+    GateSettingsView,
+    SuiteDetail,
+)
 
-VERSION = "/teams/{team}/agents/{agent}/versions/{number}"
+AGENT = "/teams/{team}/agents/{agent}"
+VERSION = AGENT + "/versions/{number}"
 
 
 class GateRoutes:
-    def __init__(self, service: GateService, authenticator: Authenticator) -> None:
+    def __init__(
+        self,
+        service: GateService,
+        settings: GateSettingsService,
+        authenticator: Authenticator,
+    ) -> None:
         self._service = service
+        self._settings = settings
         self._auth = authenticator
         self.router = APIRouter(prefix="/api/v1", tags=["gates"])
         routes = [
@@ -18,6 +33,8 @@ class GateRoutes:
             (VERSION + "/gates", self.list_gates, "GET", list[GateRunRecord], 200),
             ("/gates", self.recent_gates, "GET", list[GateRunRecord], 200),
             ("/gates/{gate_id}", self.get_gate, "GET", GateRunRecord, 200),
+            (AGENT + "/gate-settings", self.get_settings, "GET", GateSettingsView, 200),
+            (AGENT + "/gate-settings", self.put_settings, "PUT", GateSettingsView, 200),
             ("/suites", self.list_suites, "GET", list[str], 200),
             ("/suites/{name}", self.get_suite, "GET", SuiteDetail, 200),
         ]
@@ -62,3 +79,20 @@ class GateRoutes:
         """The suite file, parsed, with the hash that gate results carry."""
         await self._auth.principal(request)
         return self._service.suite(name)
+
+    async def get_settings(
+        self, team: str, agent: str, request: Request
+    ) -> GateSettingsView:
+        """The dataset and thresholds that the agent's gates use."""
+        return await self._settings.get(
+            await self._auth.principal(request), team, agent
+        )
+
+    async def put_settings(
+        self, team: str, agent: str, body: GateSettings, request: Request
+    ) -> GateSettingsView:
+        """Set the dataset and tighten thresholds. A value that loosens the
+        suite is refused with 422."""
+        return await self._settings.put(
+            await self._auth.principal(request), team, agent, body
+        )

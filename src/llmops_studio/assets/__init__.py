@@ -1,0 +1,33 @@
+"""Datasets and corpora of a project.
+
+The service is in ``assets.service``: it needs the gate suites, and the
+nodes import this package, so the package itself imports no service.
+"""
+
+from .checks import UploadRules
+from .models import (
+    ASSET_NAME,
+    AssetDetail,
+    AssetKind,
+    AssetRecord,
+    AssetRows,
+    AssetVersionCreated,
+    AssetVersionRecord,
+    MediaType,
+    RowsVersion,
+)
+from .storage import UploadStorage
+
+__all__ = [
+    "ASSET_NAME",
+    "AssetDetail",
+    "AssetKind",
+    "AssetRecord",
+    "AssetRows",
+    "AssetVersionCreated",
+    "AssetVersionRecord",
+    "MediaType",
+    "RowsVersion",
+    "UploadRules",
+    "UploadStorage",
+]

@@ -23,6 +23,7 @@ dependencies = [
   "celery>=5.4",
   "redis>=5.0",
   "prometheus-client>=0.20",
+  "python-multipart>=0.0.9",
   "llmops-common",
 ]
 
