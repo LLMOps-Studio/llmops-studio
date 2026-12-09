@@ -160,3 +160,27 @@ class GateWorkflow:
             target=target_node,
             target_port=target_port,
         )
+
+
+class FakeModelDirectory:
+    """The model lists of a gateway: providers and Ollama tags with digests.
+
+    "good" and "bad" are Ollama models; "fast" is an alias of "good".
+    Change ``digests`` to act like ``ollama pull``.
+    """
+
+    def __init__(self) -> None:
+        self.digests = {"good": "sha256:aaa", "bad": "sha256:bbb"}
+
+    async def model_providers(self) -> dict[str, str]:
+        return {"good": "ollama", "bad": "ollama", "fast": "ollama"}
+
+    async def tags(self) -> list[dict]:
+        models = [
+            {"name": name, "model": name, "digest": digest}
+            for name, digest in self.digests.items()
+        ]
+        return [
+            *models,
+            {"name": "fast", "model": "good", "details": {"provider": "ollama"}},
+        ]

@@ -34,7 +34,11 @@ class GateSummarizer:
             rates=self._rates(result),
             latency=self._latency(result),
             checks=[
-                CheckSummary(**check.model_dump(include=set(CheckSummary.model_fields)))
+                CheckSummary(
+                    **check.model_dump(include=set(CheckSummary.model_fields)),
+                    difference=check.details.get("difference"),
+                    n_needed=check.details.get("n_needed"),
+                )
                 for check in (verdict.checks if verdict else [])
             ],
         )

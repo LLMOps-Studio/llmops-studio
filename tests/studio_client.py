@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from node_fakes import FakeModelDirectory
 
 from llmops_studio.config.settings import StudioConfig
 from llmops_studio.engine import NodeCatalog
@@ -21,7 +22,13 @@ class StudioTestClient:
 
     @classmethod
     @contextmanager
-    def admin(cls, folder: Path, catalog: NodeCatalog | None = None, **settings):
+    def admin(
+        cls,
+        folder: Path,
+        catalog: NodeCatalog | None = None,
+        gateway=None,
+        **settings,
+    ):
         """Yield (client, studio); the client is signed in as the admin and
         sends the CSRF header on every request. ``settings`` override
         fields of StudioConfig."""
@@ -36,6 +43,8 @@ class StudioTestClient:
             **settings,
         )
         studio = StudioApp(config=config, catalog=catalog)
+        # Gates ask the gateway what a model name means; tests do not reach one.
+        studio.gates.resolver.gateway = gateway or FakeModelDirectory()
         try:
             with TestClient(studio.build()) as client:
                 cls.sign_in(client, cls.ADMIN, cls.ADMIN_PASSWORD)

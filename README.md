@@ -35,7 +35,7 @@
 | Agent registry | Each version is immutable and has a content hash of model, prompt, tools and params. Stages: `dev`, `candidate`, `production`, `retired`. |
 | Release gates | A suite runs the agent version on a dataset and compares the result with the production version. The verdict is `PASS`, `FAIL`, `NOT_ENOUGH_DATA` or `ERROR`. |
 | Promotion rule | Only a lead can promote a version to production, and only when its latest gate verdict is `PASS`. An admin override needs a reason and goes to the audit log. |
-| Change detection | The same version, baseline and suite (with its dataset bytes) reuse the earlier result. `force` runs the gate again. |
+| Change detection | The same version, baseline, suite (with its dataset bytes) and resolved inputs reuse the earlier result. A gate records the provider, upstream model and Ollama digest of each model, the dataset and corpus sha256 and the saved prompt (`resolved`). After `ollama pull` changes a digest, the gate runs again. `force` runs the gate again. |
 | CI | The `llmops gate` CLI and a composite GitHub Action. Exit code 0 passes, 1 blocks, 2 is an error. |
 | Execution | Runs execute in the API process (development) or in Celery workers on Valkey (platform). A nightly job runs the gates of production versions. A reaper closes runs whose worker stopped. |
 
@@ -132,7 +132,7 @@ scorer: {name: contains}
 checks:
   match: {min_ci_lower: 0.70}       # lower bound of the confidence interval
   latency: {p95_max_s: 10}
-  vs_baseline: {alpha: 0.05}        # significance test against production
+  vs_baseline: {margin: 0.05, alpha: 0.05}  # at most 5 points worse than the baseline
 ```
 
 | Suite | Agent type | Dataset |
@@ -142,6 +142,8 @@ checks:
 | `chat` | `chat` | 40 items |
 
 `scripts/build_suite_data.py` makes the datasets from a fixed seed.
+
+**Comparison with the baseline.** `vs_baseline` is a non-inferiority test on the same items. For each metric, the studio calculates the difference p_candidate − p_baseline and its one-sided lower bound at level 1 − alpha (Newcombe's paired score interval). The check passes when the lower bound is at least −margin. It fails when the observed difference is −margin or worse. When the observed difference is better than −margin but the interval is too wide, the result is `NOT_ENOUGH_DATA`, and `n_needed` gives the approximate number of items that is enough. Each metric must pass (intersection-union), so there is no multiplicity correction. The McNemar p-value is in the details for information.
 
 The studio compiles a suite into a normal workflow and runs it. The gate node of the workflow gives the verdict:
 

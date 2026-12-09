@@ -235,6 +235,10 @@ class GateRunRow(Base):
     verdict: Mapped[str | None] = mapped_column(String(20))
     # GateSummary of the finished run: rates, latency and checks.
     summary: Mapped[dict[str, Any] | None]
+    # Provider, upstream model and digest of each model, dataset and corpus
+    # sha256 when the gate started; its hash is part of the reuse key.
+    resolved: Mapped[dict[str, Any] | None]
+    resolved_hash: Mapped[str | None] = mapped_column(String(64), index=True)
     created_by: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )

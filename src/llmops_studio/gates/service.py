@@ -26,9 +26,11 @@ from .models import (
     GateRequest,
     GateRunRecord,
     GateSummary,
+    ResolvedInputs,
     SpecDiff,
     SuiteDetail,
 )
+from .resolver import InputResolver
 from .settings import GateSettingsService
 from .suites import SuiteCompiler, SuiteStore
 from .summary import GateSummarizer
@@ -40,8 +42,10 @@ class GateService(RunFinisher):
     """Starts gate runs and writes their verdict when the run ends.
 
     Change detection: a gate result belongs to (version content, baseline,
-    suite and its data). When all of them are unchanged, the earlier result
-    is returned and no model is called again.
+    suite and its data, resolved inputs). When all of them are unchanged, the
+    earlier result is returned and no model is called again. The resolved
+    inputs include the Ollama digest: after ``ollama pull`` changes the
+    weights behind a name, the gate runs again.
     """
 
     # Verdict of a gate run whose workflow failed before the gate node.
@@ -55,12 +59,14 @@ class GateService(RunFinisher):
         runs: RunService,
         runner: RunRunner,
         settings: GateSettingsService | None = None,
+        resolver: InputResolver | None = None,
     ) -> None:
         self._database = database
         self._policy = policy
         self._suites = suites
         self._settings = settings or GateSettingsService(database, policy, suites)
         self._runs = runs
+        self.resolver = resolver or InputResolver(None, suites)
         self._summarizer = GateSummarizer()
         runner.add_finisher(self)
 
@@ -85,16 +91,18 @@ class GateService(RunFinisher):
                 suite = self._suites.load(request.suite)
 
         suite_hash = self._suites.suite_hash(suite)
+        candidate_spec = VersionSpec.model_validate(version.spec)
+        baseline_spec = VersionSpec.model_validate(baseline.spec) if baseline else None
+        resolved = await self.resolver.resolve(candidate_spec, baseline_spec, suite)
+        resolved_hash = resolved.content_hash()
         if not request.force:
-            reused = await self._reusable(version, baseline, suite_hash)
+            reused = await self._reusable(version, baseline, suite_hash, resolved_hash)
             if reused is not None:
                 return reused
 
         candidate_ref = RegistryService.ref(team_slug, agent_slug, number)
         workflow = SuiteCompiler(suite).compile(
-            candidate_ref,
-            VersionSpec.model_validate(version.spec),
-            VersionSpec.model_validate(baseline.spec) if baseline else None,
+            candidate_ref, candidate_spec, baseline_spec
         )
         run_id = await self._runs.prepare(RunRequest(workflow=workflow))
         async with self._database.session() as session, session.begin():
@@ -105,6 +113,8 @@ class GateService(RunFinisher):
                 suite_hash=suite_hash,
                 run_id=run_id,
                 verdict=None,
+                resolved=resolved.model_dump(mode="json"),
+                resolved_hash=resolved_hash,
                 created_by=principal.user_id,
                 created_at=datetime.now(UTC),
             )
@@ -211,10 +221,17 @@ class GateService(RunFinisher):
                 f"The gates ran different suites ({a.suite}, {b.suite}): "
                 "their numbers are not comparable."
             )
+        resolved = [
+            {"resolved": record.resolved.model_dump(mode="json")}
+            if record.resolved
+            else {}
+            for record in records
+        ]
         return GateComparison(
             a=a,
             b=b,
-            spec=self._spec_diff(specs[0], specs[1]),
+            spec=self._spec_diff(specs[0], specs[1])
+            + self._spec_diff(resolved[0], resolved[1]),
             metrics=metrics,
             warning=warning,
         )
@@ -307,6 +324,7 @@ class GateService(RunFinisher):
         version: AgentVersionRow,
         baseline: AgentVersionRow | None,
         suite_hash: str,
+        resolved_hash: str,
     ) -> GateRunRecord | None:
         same_baseline = (
             GateRunRow.baseline_version_id == baseline.id
@@ -320,6 +338,7 @@ class GateService(RunFinisher):
                     GateRunRow.agent_version_id == version.id,
                     same_baseline,
                     GateRunRow.suite_hash == suite_hash,
+                    GateRunRow.resolved_hash == resolved_hash,
                     GateRunRow.verdict.is_not(None),
                     GateRunRow.verdict != self.ERROR,
                 )
@@ -377,4 +396,7 @@ class GateService(RunFinisher):
             created_by=creator.username if creator else None,
             created_at=row.created_at,
             summary=GateSummary.model_validate(row.summary) if row.summary else None,
+            resolved=ResolvedInputs.model_validate(row.resolved)
+            if row.resolved
+            else None,
         )

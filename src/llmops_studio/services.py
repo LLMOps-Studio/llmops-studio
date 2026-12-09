@@ -16,7 +16,12 @@ from llmops_studio.config.settings import StudioConfig
 from llmops_studio.db import Database
 from llmops_studio.engine import NodeCatalog
 from llmops_studio.fleet import FleetService
-from llmops_studio.gates import GateService, GateSettingsService, SuiteStore
+from llmops_studio.gates import (
+    GateService,
+    GateSettingsService,
+    InputResolver,
+    SuiteStore,
+)
 from llmops_studio.nodes import StudioCatalog
 from llmops_studio.observability import ObservabilityService
 from llmops_studio.prompts import PromptStore
@@ -72,6 +77,7 @@ class StudioServices:
             self.runs,
             self.runner,
             self.gate_settings,
+            InputResolver(self.chat_client, self.suites),
         )
         self.datasets = DatasetCatalog(self.suites, self.config.datasets_dir)
         self.prompts = PromptCatalog(self.database, self.policy)

@@ -111,7 +111,7 @@ class Scores(BaseModel):
 
 
 class Comparison(BaseModel):
-    """port type: comparison. Paired candidate-vs-baseline checks, Holm-corrected."""
+    """port type: comparison. Paired non-inferiority checks, one per metric."""
 
     baseline: str
     candidate: str

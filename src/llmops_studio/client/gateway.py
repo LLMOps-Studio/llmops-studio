@@ -74,6 +74,30 @@ class GatewayChatClient:
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             return None
 
+    async def model_providers(self) -> dict[str, str] | None:
+        """Model name -> provider of every model the gateway serves, or None
+        when it does not answer."""
+        try:
+            response = await self._client.get("/v1/models", timeout=5.0)
+            response.raise_for_status()
+            return {
+                item["id"]: item.get("owned_by", "")
+                for item in response.json().get("data", [])
+            }
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return None
+
+    async def tags(self) -> list[dict[str, Any]] | None:
+        """The Ollama model list of the gateway, with digests, and the aliases
+        with their upstream model; None when it does not answer."""
+        try:
+            response = await self._client.get("/api/tags", timeout=5.0)
+            response.raise_for_status()
+            models = response.json().get("models", [])
+            return [item for item in models if isinstance(item, dict)]
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return None
+
     async def chat(
         self,
         model: str,

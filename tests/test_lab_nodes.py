@@ -259,7 +259,7 @@ class TestRagCorpus(LabRun):
             WorkflowNode(
                 id="rag",
                 type="rag_benchmark",
-                config={**self.GRID, "corpus_sha256": sha},
+                config={**self.GRID, "corpus_sha256": sha, "judge_model": "judge:1b"},
             ),
             str(tmp_path),
         )
@@ -268,6 +268,7 @@ class TestRagCorpus(LabRun):
         assert [r.url.path for r in labs.requests] == ["/benchmark"]
         body = labs.body(0)
         assert body["raw_text"] == "Refunds take 30 days."
+        assert body["judge_model"] == "judge:1b"
         assert "corpus_sha256" not in body
 
     def test_pdf_corpus_text_comes_from_the_lab(self, labs, tmp_path):

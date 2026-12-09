@@ -190,6 +190,10 @@ class RagBenchmarkConfig(NodeConfig):
     chunk_sizes: list[int] = Field(default=[300], min_length=1)
     chunk_overlaps: list[int] = Field(default=[30], min_length=1)
     models: list[str] = Field(min_length=1)
+    judge_model: str | None = Field(
+        default=None,
+        description="Scores faithfulness and relevance; empty: the lab's default",
+    )
 
     @model_validator(mode="after")
     def one_source(self) -> "RagBenchmarkConfig":

@@ -52,6 +52,17 @@ class SuiteStore:
             fields.append(suite.dataset.expected_field)
         return fields
 
+    def dataset_sha256(self, suite: Suite) -> str | None:
+        """sha256 of the dataset of a suite: the uploaded version, or the
+        bytes of the file in git. None when the file is missing."""
+        if suite.dataset.sha256 is not None:
+            return suite.dataset.sha256
+        root = self._datasets.resolve()
+        dataset = (root / suite.dataset.path).resolve()
+        if dataset.is_relative_to(root) and dataset.is_file():
+            return hashlib.sha256(dataset.read_bytes()).hexdigest()
+        return None
+
     def suite_hash(self, suite: Suite) -> str:
         """Hash of the suite and of its dataset: a change of either makes
         earlier gate results stale. An uploaded dataset is named by its
@@ -133,7 +144,11 @@ class SuiteCompiler:
             self._node(
                 "compare",
                 "compare_paired",
-                {"alpha": checks.vs_baseline.alpha, "min_n": suite.min_n.paired},
+                {
+                    "alpha": checks.vs_baseline.alpha,
+                    "margin": checks.vs_baseline.margin,
+                    "min_n": suite.min_n.paired,
+                },
             )
             self._edge("baseline_match.scores", "compare.baseline")
             self._edge("candidate_match.scores", "compare.candidate")

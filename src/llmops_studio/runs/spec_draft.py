@@ -57,6 +57,8 @@ class VersionSpecDrafter:
             }
             if rag.config.get("corpus_sha256"):
                 spec["corpus_ref"] = rag.config["corpus_sha256"]
+            if rag.config.get("judge_model"):
+                spec["judge"] = rag.config["judge_model"]
         return VersionSpecDraft(
             run_id=run.id, spec=spec, missing=missing, choices=choices
         )

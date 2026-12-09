@@ -166,6 +166,7 @@ class TestSpecFromRun:
                             "chunk_sizes": [200, 400],
                             "chunk_overlaps": [20],
                             "models": ["a", "b"],
+                            "judge_model": "judge:1b",
                         },
                     }
                 ]
@@ -175,6 +176,7 @@ class TestSpecFromRun:
         assert draft.spec["model"] == "a"
         assert draft.spec["rag"]["chunk_size"] == 200
         assert draft.spec["corpus_ref"] == "c" * 64
+        assert draft.spec["judge"] == "judge:1b"
         assert draft.choices == {"model": ["a", "b"], "rag.chunk_size": [200, 400]}
         assert draft.missing == ["prompt"]
 
@@ -262,3 +264,70 @@ class TestDecision:
     def test_new_version_has_no_decision(self, gates):
         number = gates.version("good")
         assert gates.admin.get(f"{AGENT}/versions/{number}").json()["decision"] is None
+
+
+class TestResolvedInputs:
+    def test_gate_records_provider_digest_and_dataset(self, gates):
+        resolved = gates.gate(gates.version("good"))["resolved"]
+
+        assert resolved["candidate"] == {
+            "name": "good",
+            "provider": "ollama",
+            "upstream": "good",
+            "digest": "sha256:aaa",
+        }
+        assert resolved["baseline"] is None
+        assert len(resolved["dataset_sha256"]) == 64
+
+    def test_alias_resolves_to_its_upstream_digest(self, gates):
+        number = gates.admin.post(
+            AGENT + "/versions", json={**SPEC, "model": "fast"}
+        ).json()["number"]
+        candidate = gates.gate(number)["resolved"]["candidate"]
+
+        assert candidate["upstream"] == "good"
+        assert candidate["digest"] == "sha256:aaa"
+
+    def test_new_digest_is_not_reused(self, gates):
+        number = gates.version("good")
+        first = gates.gate(number)
+        assert gates.gate(number)["reused"] is True
+
+        gates.studio.gates.resolver.gateway.digests["good"] = "sha256:ccc"
+        again = gates.gate(number)
+
+        assert again["reused"] is False
+        assert again["id"] != first["id"]
+        comparison = gates.admin.get(
+            f"/api/v1/gates/compare?a={first['id']}&b={again['id']}"
+        ).json()
+        fields = {diff["field"]: (diff["a"], diff["b"]) for diff in comparison["spec"]}
+        assert fields["resolved.candidate.digest"] == ("sha256:aaa", "sha256:ccc")
+
+    def test_gateway_down_leaves_model_fields_empty(self, gates):
+        gates.studio.gates.resolver.gateway = None
+        resolved = gates.gate(gates.version("good"))["resolved"]
+
+        assert resolved["candidate"] == {
+            "name": "good",
+            "provider": None,
+            "upstream": "good",
+            "digest": None,
+        }
+
+
+class TestPairedCheckSummary:
+    def test_worse_candidate_fails_with_its_difference(self, gates):
+        good = gates.version("good")
+        gates.gate(good)
+        gates.promote(good)
+        checks = {
+            check["name"]: check
+            for check in gates.gate(gates.version("bad"))["summary"]["checks"]
+        }
+        paired = checks["vs_baseline:match"]
+
+        assert paired["verdict"] == "FAIL"
+        assert paired["threshold"] == -0.05
+        assert paired["difference"] < -0.05
+        assert paired["n_needed"] is None

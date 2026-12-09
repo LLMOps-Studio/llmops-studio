@@ -7,10 +7,13 @@ from .models import (
     GateSettings,
     GateSettingsView,
     GateSummary,
+    ResolvedInputs,
+    ResolvedModel,
     SpecDiff,
     Suite,
     SuiteDetail,
 )
+from .resolver import InputResolver
 from .service import GateService
 from .settings import GateSettingsService
 from .suites import SuiteCompiler, SuiteStore
@@ -24,6 +27,9 @@ __all__ = [
     "GateSettingsService",
     "GateSettingsView",
     "GateSummary",
+    "InputResolver",
+    "ResolvedInputs",
+    "ResolvedModel",
     "SpecDiff",
     "Suite",
     "SuiteCompiler",

@@ -1,5 +1,7 @@
 """Suites (gate profiles as code) and gate run records."""
 
+import hashlib
+import json
 from datetime import datetime
 from typing import Any, ClassVar
 
@@ -26,7 +28,11 @@ class LatencyThreshold(BaseModel):
 
 
 class PairedSettings(BaseModel):
-    alpha: float = Field(default=0.05, gt=0.0, lt=1.0)
+    """Non-inferiority against the baseline: the candidate may be at most
+    ``margin`` worse (one-sided lower bound at level 1 - alpha)."""
+
+    margin: float = Field(default=0.05, ge=0.0, lt=1.0)
+    alpha: float = Field(default=0.05, gt=0.0, lt=0.5)
 
 
 class SuiteChecks(BaseModel):
@@ -123,6 +129,10 @@ class CheckSummary(BaseModel):
     n: int
     observed: float | None = None
     threshold: float | None = None
+    # Paired check: the observed difference p_candidate - p_baseline, and
+    # about how many items would decide a NOT_ENOUGH_DATA result.
+    difference: float | None = None
+    n_needed: int | None = None
 
 
 class GateSummary(BaseModel):
@@ -131,6 +141,39 @@ class GateSummary(BaseModel):
     rates: list[RateSummary]
     latency: LatencySummary | None
     checks: list[CheckSummary]
+
+
+class ResolvedModel(BaseModel):
+    """What a model name meant when a gate ran."""
+
+    name: str
+    provider: str | None = None
+    # The provider's model name behind an alias; the name itself otherwise.
+    upstream: str | None = None
+    # Ollama's digest of the weights: it changes with `ollama pull`.
+    digest: str | None = None
+
+
+class ResolvedInputs(BaseModel):
+    """The inputs of a gate as they were when it ran.
+
+    Two gates with the same version, suite and resolved inputs give the same
+    result, so the later one may reuse the earlier one. A new digest of the
+    same model name is a new input.
+    """
+
+    candidate: ResolvedModel
+    baseline: ResolvedModel | None = None
+    judge: ResolvedModel | None = None
+    dataset_sha256: str | None = None
+    corpus_sha256: str | None = None
+    prompt_ref: int | None = None
+
+    def content_hash(self) -> str:
+        canonical = json.dumps(
+            self.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 class GateRunRecord(BaseModel):
@@ -145,6 +188,8 @@ class GateRunRecord(BaseModel):
     created_at: datetime
     # True when a result for the same inputs was reused (change detection).
     reused: bool = False
+    # None for gates from before the inputs were recorded.
+    resolved: ResolvedInputs | None = None
     # None while the gate runs, or when it stopped before the gate node.
     summary: GateSummary | None = None
 
