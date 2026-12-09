@@ -12,6 +12,7 @@ from llmops_studio.runs import (
     RunRequest,
     RunService,
     RunSummary,
+    VersionSpecDraft,
 )
 
 
@@ -48,6 +49,12 @@ class RunRoutes:
             "/{run_id}", self.get_run, methods=["GET"], response_model=RunRecord
         )
         self.router.add_api_route(
+            "/{run_id}/version-spec",
+            self.version_spec,
+            methods=["GET"],
+            response_model=VersionSpecDraft,
+        )
+        self.router.add_api_route(
             "/{run_id}/events",
             self.stream_events,
             methods=["GET"],
@@ -81,6 +88,12 @@ class RunRoutes:
     async def get_run(self, run_id: str, request: Request) -> RunRecord:
         await self._require(request, "run.read")
         return await self._service.get(run_id)
+
+    async def version_spec(self, run_id: str, request: Request) -> VersionSpecDraft:
+        """An agent version spec from the model, prompt and RAG nodes of a run;
+        ``missing`` names what the run does not have."""
+        await self._require(request, "run.read")
+        return await self._service.version_spec(run_id)
 
     async def stream_events(self, run_id: str, request: Request) -> StreamingResponse:
         """Live progress as server-sent events (snapshot, node events,

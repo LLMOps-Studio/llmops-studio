@@ -239,9 +239,10 @@ All paths start with `/api/v1`. `{agent}` is `/teams/{team}/agents/{agent}` and 
 | `GET, POST /teams` | `team.read` / admin | Teams. |
 | `PUT, DELETE /teams/{team}/members/{username}` | `team.members` | Team members and roles. |
 | `GET, POST /teams/{team}/agents`, `GET {agent}` | `agent.read` / `agent.create` | Agents. |
-| `GET, POST {agent}/versions`, `GET {version}` | `version.read` / `version.create` | Versions. |
+| `GET, POST {agent}/versions`, `GET {version}` | `version.read` / `version.create` | Versions. A spec can refer to a saved prompt version (`prompt_ref`), a corpus version (`corpus_ref`, sha256), RAG settings (`rag`) and a judge model (`judge`). Empty fields do not change the content hash. A version shows its latest stage decision with the note and the admin override mark. |
 | `POST {version}/stage` | by stage | Stage change. |
 | `GET, POST {version}/gates`, `GET /gates`, `GET /gates/{id}` | `gate.read` / `gate.run` | Gate runs with their rates, latency and checks. |
+| `GET /gates/compare?a=&b=` | `gate.read` | Two gate runs: the spec fields that differ and the results side by side. A warning when the suites differ. |
 | `GET /fleet` | `agent.read` | Production and candidate versions with their latest gate. |
 | `GET /suites`, `GET /suites/{name}` | signed in | Suite names, a parsed suite with its hash. |
 | `GET /system/status`, `GET /models` | signed in | Gateway, executor and run queue; models of the gateway. |
@@ -257,6 +258,7 @@ All paths start with `/api/v1`. `{agent}` is `/teams/{team}/agents/{agent}` and 
 | `GET, PUT {agent}/gate-settings` | `agent.read` / `agent.update` | The suite, dataset version and stricter thresholds of the agent's gates. |
 | `GET /observability` | signed in | Latency p50/p95/p99, TTFT, tokens and rejections per key and model, from the gateway metrics. |
 | `POST /runs`, `GET /runs?workflow_id=`, `GET /runs/{id}` | `run.create` / `run.read` | Workflow runs. A run with `workflow_version_id` belongs to that saved workflow version; the workflow must be the same as the version. |
+| `GET /runs/{id}/version-spec` | `run.read` | An agent version spec from the model, prompt and RAG nodes of a run. `missing` names the parts that the run does not have; `choices` lists the values of a grid. |
 | `GET /runs/compare?a=&b=` | `run.read` | Two runs side by side: config differences of the nodes with the same id, rates with interval and n, latency p50/p95 with n, gate verdicts and lab numbers. |
 | `GET, POST /workflows`, `GET /workflows/{id}` | signed in / `run.create` | Saved Studio workflows with their versions. |
 | `POST /workflows/{id}/versions`, `GET /workflows/{id}/versions/{n}` | `run.create` / signed in | A new version (the same workflow gives the existing one; node positions alone do not make a version); one version with its YAML and layout. |

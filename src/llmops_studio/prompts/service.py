@@ -206,6 +206,7 @@ class PromptStore:
     ) -> PromptVersionRecord:
         author = await session.get(UserRow, row.created_by) if row.created_by else None
         return PromptVersionRecord(
+            id=row.id,
             number=row.number,
             system=row.system,
             template=row.template,

@@ -89,3 +89,17 @@ class RunComparison(BaseModel):
     only_a: list[str]
     only_b: list[str]
     metrics: list[MetricPair]
+
+
+class VersionSpecDraft(BaseModel):
+    """An agent version spec filled from the nodes of a run.
+
+    ``spec`` may lack parts: ``missing`` names them. ``choices`` lists the
+    values of a field when the run tried several (e.g. a RAG grid); ``spec``
+    then holds the first one.
+    """
+
+    run_id: str
+    spec: dict[str, Any]
+    missing: list[str]
+    choices: dict[str, list[Any]]

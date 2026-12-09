@@ -20,10 +20,12 @@ from .models import (
     RunRequest,
     RunSummary,
     SettingDiff,
+    VersionSpecDraft,
 )
 from .recorder import RunRecorder
 from .runner import RunRunner
 from .service import RunService
+from .spec_draft import VersionSpecDrafter
 from .store import RunStore
 from .stream import RunEventStream
 
@@ -52,4 +54,6 @@ __all__ = [
     "SettingDiff",
     "Subscription",
     "ValkeyEventBroker",
+    "VersionSpecDraft",
+    "VersionSpecDrafter",
 ]

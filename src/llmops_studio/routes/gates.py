@@ -4,6 +4,7 @@ from fastapi import APIRouter, Query, Request
 
 from llmops_studio.auth import Authenticator
 from llmops_studio.gates import (
+    GateComparison,
     GateRequest,
     GateRunRecord,
     GateService,
@@ -32,6 +33,7 @@ class GateRoutes:
             (VERSION + "/gates", self.start, "POST", GateRunRecord, 202),
             (VERSION + "/gates", self.list_gates, "GET", list[GateRunRecord], 200),
             ("/gates", self.recent_gates, "GET", list[GateRunRecord], 200),
+            ("/gates/compare", self.compare, "GET", GateComparison, 200),
             ("/gates/{gate_id}", self.get_gate, "GET", GateRunRecord, 200),
             (AGENT + "/gate-settings", self.get_settings, "GET", GateSettingsView, 200),
             (AGENT + "/gate-settings", self.put_settings, "PUT", GateSettingsView, 200),
@@ -67,6 +69,13 @@ class GateRoutes:
         self, request: Request, limit: int = Query(default=50, ge=1, le=200)
     ) -> list[GateRunRecord]:
         return await self._service.recent(await self._auth.principal(request), limit)
+
+    async def compare(
+        self, request: Request, a: int = Query(), b: int = Query()
+    ) -> GateComparison:
+        """Two gate runs: the version spec fields that differ, and the results
+        of the nodes with the same id (rates, latency, verdict)."""
+        return await self._service.compare(await self._auth.principal(request), a, b)
 
     async def get_gate(self, gate_id: int, request: Request) -> GateRunRecord:
         return await self._service.get(await self._auth.principal(request), gate_id)

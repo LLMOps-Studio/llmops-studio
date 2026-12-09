@@ -6,6 +6,8 @@ from typing import Any, ClassVar
 from llmops_common.eval.scorer_models import ScorerConfig
 from pydantic import BaseModel, Field, model_validator
 
+from llmops_studio.runs.models import MetricPair
+
 
 class SuiteDataset(BaseModel):
     path: str
@@ -178,3 +180,22 @@ class SuiteDetail(BaseModel):
     # Hash of the suite and its dataset: gate results are bound to it.
     suite_hash: str
     suite: Suite
+
+
+class SpecDiff(BaseModel):
+    """A field of the version spec that differs between two gates."""
+
+    field: str
+    a: Any = None
+    b: Any = None
+
+
+class GateComparison(BaseModel):
+    """Two gate runs side by side: their version specs and their results."""
+
+    a: GateRunRecord
+    b: GateRunRecord
+    spec: list[SpecDiff]
+    metrics: list[MetricPair]
+    # Set when the gates ran different suites: the numbers are not comparable.
+    warning: str | None = None

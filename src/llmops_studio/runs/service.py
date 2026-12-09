@@ -14,7 +14,15 @@ from llmops_studio.workflows import WorkflowStore
 
 from .compare import RunComparer
 from .launcher import RunLauncher
-from .models import RunAccepted, RunComparison, RunRecord, RunRequest, RunSummary
+from .models import (
+    RunAccepted,
+    RunComparison,
+    RunRecord,
+    RunRequest,
+    RunSummary,
+    VersionSpecDraft,
+)
+from .spec_draft import VersionSpecDrafter
 from .store import RunStore
 
 
@@ -70,6 +78,9 @@ class RunService:
 
     async def compare(self, a: str, b: str) -> RunComparison:
         return RunComparer().compare(await self._store.get(a), await self._store.get(b))
+
+    async def version_spec(self, run_id: str) -> VersionSpecDraft:
+        return VersionSpecDrafter().draft(await self._store.get(run_id))
 
     async def wait_idle(self) -> None:
         """Wait until every run of this process has finished."""

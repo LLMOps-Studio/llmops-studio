@@ -13,18 +13,29 @@ from llmops_studio.db import Database
 from llmops_studio.db.tables import (
     AgentRow,
     AgentVersionRow,
+    AssetRow,
+    AssetVersionRow,
+    AuditRow,
     GateRunRow,
     MembershipRow,
+    PromptRow,
+    PromptVersionRow,
     TeamRow,
     UserRow,
 )
-from llmops_studio.errors import ConflictError, ForbiddenError, NotFoundError
+from llmops_studio.errors import (
+    ConflictError,
+    ForbiddenError,
+    InvalidInputError,
+    NotFoundError,
+)
 from llmops_studio.projects import ProjectDirectory
 
 from .models import (
     AgentCreate,
     AgentRecord,
     AgentType,
+    Decision,
     Stage,
     StageChange,
     TeamCreate,
@@ -193,6 +204,7 @@ class RegistryService:
         async with self._database.session() as session, session.begin():
             team = await self.find_team(session, team_slug)
             agent = await self.find_agent(session, team, agent_slug)
+            await self._check_refs(session, agent, spec)
             existing = await session.scalar(
                 select(AgentVersionRow).where(
                     AgentVersionRow.agent_id == agent.id,
@@ -294,6 +306,62 @@ class RegistryService:
             return await self._version_record(session, team, agent, row)
 
     # ----------------------------------------------------------- helpers
+
+    @staticmethod
+    async def _check_refs(
+        session: AsyncSession, agent: AgentRow, spec: VersionSpec
+    ) -> None:
+        """The saved prompt and the corpus of a spec are in the agent's project."""
+        if spec.prompt_ref is not None:
+            found = await session.scalar(
+                select(PromptVersionRow.id)
+                .join(PromptRow, PromptRow.id == PromptVersionRow.prompt_id)
+                .where(
+                    PromptVersionRow.id == spec.prompt_ref,
+                    PromptRow.project_id == agent.project_id,
+                )
+            )
+            if found is None:
+                raise InvalidInputError(
+                    f"prompt_ref {spec.prompt_ref}: no such saved prompt version"
+                )
+        if spec.corpus_ref is not None:
+            found = await session.scalar(
+                select(AssetVersionRow.id)
+                .join(AssetRow, AssetRow.id == AssetVersionRow.asset_id)
+                .where(
+                    AssetVersionRow.sha256 == spec.corpus_ref,
+                    AssetRow.kind == "corpus",
+                    AssetRow.project_id == agent.project_id,
+                )
+                .limit(1)
+            )
+            if found is None:
+                raise InvalidInputError(
+                    f"corpus_ref {spec.corpus_ref[:12]}: no such corpus version"
+                )
+
+    @staticmethod
+    async def _decision(session: AsyncSession, ref: str) -> Decision | None:
+        row = await session.scalar(
+            select(AuditRow)
+            .where(
+                AuditRow.target == f"version:{ref}",
+                AuditRow.action.in_(("version.stage", "version.gate_override")),
+            )
+            .order_by(AuditRow.at.desc(), AuditRow.id.desc())
+            .limit(1)
+        )
+        if row is None:
+            return None
+        actor = await session.get(UserRow, row.actor_id) if row.actor_id else None
+        return Decision(
+            stage=Stage(row.detail["to"]),
+            by=actor.username if actor else None,
+            at=row.at,
+            reason=row.reason,
+            override=row.action == "version.gate_override",
+        )
 
     @staticmethod
     def ref(team: str, agent: str, number: int) -> str:
@@ -438,8 +506,9 @@ class RegistryService:
         row: AgentVersionRow,
     ) -> VersionRecord:
         creator = await session.get(UserRow, row.created_by) if row.created_by else None
+        ref = self.ref(team.slug, agent.slug, row.number)
         return VersionRecord(
-            ref=self.ref(team.slug, agent.slug, row.number),
+            ref=ref,
             number=row.number,
             content_hash=row.content_hash,
             stage=Stage(row.stage),
@@ -447,6 +516,7 @@ class RegistryService:
             created_by=creator.username if creator else None,
             created_at=row.created_at,
             last_gate=await self.last_gate(session, row.id),
+            decision=await self._decision(session, ref),
         )
 
     @staticmethod

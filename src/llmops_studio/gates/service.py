@@ -21,7 +21,14 @@ from llmops_studio.engine import NodeRunStatus, RunResult
 from llmops_studio.errors import ConflictError, NotFoundError, StudioError
 from llmops_studio.runs import RunFinisher, RunRequest, RunRunner, RunService
 
-from .models import GateRequest, GateRunRecord, GateSummary, SuiteDetail
+from .models import (
+    GateComparison,
+    GateRequest,
+    GateRunRecord,
+    GateSummary,
+    SpecDiff,
+    SuiteDetail,
+)
 from .settings import GateSettingsService
 from .suites import SuiteCompiler, SuiteStore
 from .summary import GateSummarizer
@@ -175,6 +182,54 @@ class GateService(RunFinisher):
             team = await self._team_of(session, row.agent_version_id)
             self._policy.require(principal, "gate.read", team.slug)
             return await self._record(session, row)
+
+    async def compare(
+        self, principal: Principal, a_id: int, b_id: int
+    ) -> GateComparison:
+        """Two gate runs: the spec fields that differ and their results."""
+        specs: list[dict] = []
+        records: list[GateRunRecord] = []
+        async with self._database.session() as session:
+            for gate_id in (a_id, b_id):
+                row = await session.get(GateRunRow, gate_id)
+                if row is None:
+                    raise NotFoundError(f"gate run {gate_id} does not exist")
+                team = await self._team_of(session, row.agent_version_id)
+                self._policy.require(principal, "gate.read", team.slug)
+                version = await session.get(AgentVersionRow, row.agent_version_id)
+                specs.append(
+                    VersionSpec.model_validate(version.spec).model_dump(mode="json")
+                )
+                records.append(await self._record(session, row))
+        a, b = records
+        metrics = []
+        if a.run_id and b.run_id:
+            metrics = (await self._runs.compare(a.run_id, b.run_id)).metrics
+        warning = None
+        if a.suite != b.suite:
+            warning = (
+                f"The gates ran different suites ({a.suite}, {b.suite}): "
+                "their numbers are not comparable."
+            )
+        return GateComparison(
+            a=a,
+            b=b,
+            spec=self._spec_diff(specs[0], specs[1]),
+            metrics=metrics,
+            warning=warning,
+        )
+
+    @classmethod
+    def _spec_diff(cls, a: dict, b: dict, prefix: str = "") -> list[SpecDiff]:
+        diffs: list[SpecDiff] = []
+        for key in sorted(set(a) | set(b)):
+            left, right = a.get(key), b.get(key)
+            name = f"{prefix}{key}"
+            if isinstance(left, dict) and isinstance(right, dict):
+                diffs.extend(cls._spec_diff(left, right, f"{name}."))
+            elif left != right:
+                diffs.append(SpecDiff(field=name, a=left, b=right))
+        return diffs
 
     async def nightly(self) -> list[GateRunRecord]:
         """Gate each production version again, with fresh model calls.

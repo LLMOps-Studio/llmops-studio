@@ -21,6 +21,8 @@ class PromptCreate(PromptText):
 
 
 class PromptVersionRecord(BaseModel):
+    # Send it as ``prompt_ref`` in an agent version spec.
+    id: int
     number: int
     system: str
     template: str
