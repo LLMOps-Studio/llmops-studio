@@ -45,6 +45,7 @@ class TestWorkflowStore:
 
         assert saved["name"] == "pipeline" and saved["project"] == "personal"
         assert saved["latest"]["number"] == 1 and saved["latest"]["nodes"] == 3
+        assert saved["latest"]["id"] > 0
         version = client.get(f"{WORKFLOWS}/{saved['id']}/versions/1").json()
         assert version["workflow"]["nodes"][0]["id"] == "src"
         assert version["layout"] == {"src": {"x": 1, "y": 2}}

@@ -202,6 +202,7 @@ class WorkflowStore:
     ) -> WorkflowVersionRecord:
         author = await session.get(UserRow, row.created_by) if row.created_by else None
         return WorkflowVersionRecord(
+            id=row.id,
             number=row.number,
             content_hash=row.content_hash,
             nodes=len(WorkflowFile.loads(row.yaml).nodes),

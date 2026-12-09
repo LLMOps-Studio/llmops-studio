@@ -25,6 +25,8 @@ class WorkflowCreate(WorkflowSave):
 
 
 class WorkflowVersionRecord(BaseModel):
+    # Send it as ``workflow_version_id`` with a run of this version.
+    id: int
     number: int
     content_hash: str
     nodes: int
