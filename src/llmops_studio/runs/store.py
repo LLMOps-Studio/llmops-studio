@@ -8,6 +8,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from llmops_studio.db import Database, NodeRunRow, RunRow
+from llmops_studio.db.tables import WorkflowRow, WorkflowVersionRow
 from llmops_studio.engine import (
     NodeRunStatus,
     RunEvent,
@@ -29,7 +30,11 @@ class RunStore:
         self._database = database
 
     async def create(
-        self, run_id: str, workflow: Workflow, params: dict[str, Any]
+        self,
+        run_id: str,
+        workflow: Workflow,
+        params: dict[str, Any],
+        workflow_version_id: int | None = None,
     ) -> None:
         """Insert the run and one pending row per node."""
         async with self._database.session() as session, session.begin():
@@ -41,6 +46,7 @@ class RunStore:
                     params=params,
                     status=RunStatus.RUNNING.value,
                     created_at=datetime.now(UTC),
+                    workflow_version_id=workflow_version_id,
                     nodes=[
                         NodeRunRow(
                             node_id=node.id,
@@ -169,23 +175,63 @@ class RunStore:
             run = await session.get(RunRow, run_id)
             if run is None:
                 raise RunNotFoundError(run_id)
-            return self._record(run)
+            record = self._record(run)
+            if run.workflow_version_id is not None:
+                version = await session.get(WorkflowVersionRow, run.workflow_version_id)
+                if version is not None:
+                    saved = await session.get(WorkflowRow, version.workflow_id)
+                    record.workflow_id = saved.id
+                    record.workflow_version = f"{saved.name}@v{version.number}"
+            return record
 
-    async def list(self, limit: int = 50) -> list[RunSummary]:
+    async def list(
+        self, limit: int = 50, workflow_id: int | None = None
+    ) -> list[RunSummary]:
         async with self._database.session() as session:
-            rows = await session.scalars(
-                select(RunRow).order_by(RunRow.created_at.desc()).limit(limit)
-            )
-            return [
-                RunSummary(
-                    id=row.id,
-                    workflow_name=row.workflow_name,
-                    status=RunStatus(row.status),
-                    created_at=row.created_at,
-                    finished_at=row.finished_at,
+            query = (
+                select(
+                    RunRow, WorkflowVersionRow.number, WorkflowRow.id, WorkflowRow.name
                 )
-                for row in rows
+                .outerjoin(
+                    WorkflowVersionRow,
+                    WorkflowVersionRow.id == RunRow.workflow_version_id,
+                )
+                .outerjoin(
+                    WorkflowRow, WorkflowRow.id == WorkflowVersionRow.workflow_id
+                )
+                .order_by(RunRow.created_at.desc())
+                .limit(limit)
+            )
+            if workflow_id is not None:
+                query = query.where(WorkflowRow.id == workflow_id)
+            rows = await session.execute(query)
+            return [
+                self._summary(row, number, saved_id, saved_name)
+                for row, number, saved_id, saved_name in rows.tuples()
             ]
+
+    async def version_hash(self, version_id: int) -> str | None:
+        """The content hash of a saved workflow version; None if it is gone."""
+        async with self._database.session() as session:
+            version = await session.get(WorkflowVersionRow, version_id)
+            return version.content_hash if version else None
+
+    @staticmethod
+    def _summary(
+        row: RunRow,
+        number: int | None,
+        workflow_id: int | None,
+        workflow_name: str | None,
+    ) -> RunSummary:
+        return RunSummary(
+            id=row.id,
+            workflow_name=row.workflow_name,
+            status=RunStatus(row.status),
+            created_at=row.created_at,
+            finished_at=row.finished_at,
+            workflow_id=workflow_id,
+            workflow_version=f"{workflow_name}@v{number}" if number else None,
+        )
 
     @staticmethod
     async def _node_row(session: AsyncSession, run_id: str, node_id: str) -> NodeRunRow:

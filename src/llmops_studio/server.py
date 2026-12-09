@@ -35,6 +35,7 @@ from llmops_studio.routes import (
     PromptRoutes,
     RunRoutes,
     SystemRoutes,
+    WorkflowRoutes,
 )
 from llmops_studio.runs import RunEventStream
 from llmops_studio.services import StudioServices
@@ -93,6 +94,7 @@ class StudioApp(StudioServices):
             PromptRoutes(self.prompt_store, self.prompts, self.authenticator),
             NodeRoutes(self.catalog, self.authenticator),
             RunRoutes(self.runs, self.stream, self.authenticator, self.policy),
+            WorkflowRoutes(self.workflows, self.authenticator),
         ):
             app.include_router(routes.router)
         app.openapi = functools.partial(self._openapi_schema, app)

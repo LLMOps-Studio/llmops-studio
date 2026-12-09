@@ -32,6 +32,7 @@ from llmops_studio.runs import (
     ValkeyEventBroker,
 )
 from llmops_studio.system import SystemStatusService
+from llmops_studio.workflows import WorkflowStore
 
 
 class StudioServices:
@@ -75,6 +76,7 @@ class StudioServices:
         self.datasets = DatasetCatalog(self.suites, self.config.datasets_dir)
         self.prompts = PromptCatalog(self.database, self.policy)
         self.prompt_store = PromptStore(self.database, self.policy)
+        self.workflows = WorkflowStore(self.database, self.policy)
         self.storage = UploadStorage(self.config.uploads_dir)
         self.assets = AssetService(
             self.database, self.policy, self.storage, self.suites

@@ -6,6 +6,7 @@ from fastapi.responses import StreamingResponse
 from llmops_studio.auth import AccessPolicy, Authenticator
 from llmops_studio.runs import (
     RunAccepted,
+    RunComparison,
     RunEventStream,
     RunRecord,
     RunRequest,
@@ -38,6 +39,12 @@ class RunRoutes:
             "", self.list_runs, methods=["GET"], response_model=list[RunSummary]
         )
         self.router.add_api_route(
+            "/compare",
+            self.compare,
+            methods=["GET"],
+            response_model=RunComparison,
+        )
+        self.router.add_api_route(
             "/{run_id}", self.get_run, methods=["GET"], response_model=RunRecord
         )
         self.router.add_api_route(
@@ -53,10 +60,23 @@ class RunRoutes:
         return await self._service.start(body)
 
     async def list_runs(
-        self, request: Request, limit: int = Query(default=50, ge=1, le=500)
+        self,
+        request: Request,
+        limit: int = Query(default=50, ge=1, le=500),
+        workflow_id: int | None = None,
     ) -> list[RunSummary]:
+        """The newest runs; with ``workflow_id``, only the runs of that saved
+        workflow."""
         await self._require(request, "run.read")
-        return await self._service.list(limit)
+        return await self._service.list(limit, workflow_id)
+
+    async def compare(
+        self, request: Request, a: str = Query(), b: str = Query()
+    ) -> RunComparison:
+        """Two runs side by side: config differences of the nodes with the
+        same id, and the rates, latency and lab numbers of their outputs."""
+        await self._require(request, "run.read")
+        return await self._service.compare(a, b)
 
     async def get_run(self, run_id: str, request: Request) -> RunRecord:
         await self._require(request, "run.read")

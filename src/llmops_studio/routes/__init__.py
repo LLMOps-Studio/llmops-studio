@@ -9,6 +9,7 @@ from .nodes import NodeRoutes
 from .prompts import PromptRoutes
 from .runs import RunRoutes
 from .system import SystemRoutes
+from .workflows import WorkflowRoutes
 
 __all__ = [
     "AdminRoutes",
@@ -22,4 +23,5 @@ __all__ = [
     "PromptRoutes",
     "RunRoutes",
     "SystemRoutes",
+    "WorkflowRoutes",
 ]

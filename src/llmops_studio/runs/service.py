@@ -9,10 +9,12 @@ from llmops_studio.engine import (
     Workflow,
     WorkflowValidator,
 )
-from llmops_studio.errors import InvalidWorkflowError
+from llmops_studio.errors import InvalidInputError, InvalidWorkflowError
+from llmops_studio.workflows import WorkflowStore
 
+from .compare import RunComparer
 from .launcher import RunLauncher
-from .models import RunAccepted, RunRecord, RunRequest, RunSummary
+from .models import RunAccepted, RunComparison, RunRecord, RunRequest, RunSummary
 from .store import RunStore
 
 
@@ -42,8 +44,17 @@ class RunService:
                 f"workflow '{request.workflow.name}' has {len(issues)} problem(s)",
                 [issue.model_dump() for issue in issues],
             )
+        if request.workflow_version_id is not None:
+            saved = await self._store.version_hash(request.workflow_version_id)
+            if saved != WorkflowStore.content_hash(request.workflow):
+                raise InvalidInputError(
+                    f"the workflow is not saved workflow version "
+                    f"{request.workflow_version_id}; save it first"
+                )
         run_id = uuid.uuid4().hex
-        await self._store.create(run_id, request.workflow, request.params)
+        await self._store.create(
+            run_id, request.workflow, request.params, request.workflow_version_id
+        )
         return run_id
 
     def launch(self, run_id: str) -> None:
@@ -52,8 +63,13 @@ class RunService:
     async def get(self, run_id: str) -> RunRecord:
         return await self._store.get(run_id)
 
-    async def list(self, limit: int = 50) -> list[RunSummary]:
-        return await self._store.list(limit)
+    async def list(
+        self, limit: int = 50, workflow_id: int | None = None
+    ) -> list[RunSummary]:
+        return await self._store.list(limit, workflow_id)
+
+    async def compare(self, a: str, b: str) -> RunComparison:
+        return RunComparer().compare(await self._store.get(a), await self._store.get(b))
 
     async def wait_idle(self) -> None:
         """Wait until every run of this process has finished."""

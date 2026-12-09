@@ -11,6 +11,9 @@ from llmops_studio.engine import NodeRunStatus, RunStatus, Workflow
 class RunRequest(BaseModel):
     workflow: Workflow
     params: dict[str, Any] = {}
+    # A saved workflow version that ``workflow`` is equal to. The run then
+    # shows in the history of that workflow.
+    workflow_version_id: int | None = None
 
 
 class RunAccepted(BaseModel):
@@ -37,6 +40,10 @@ class RunSummary(BaseModel):
     status: RunStatus
     created_at: datetime
     finished_at: datetime | None
+    # The saved workflow and version of the run, e.g. 3 and "triage@v2";
+    # None for an unsaved workflow and for a gate.
+    workflow_id: int | None = None
+    workflow_version: str | None = None
 
 
 class RunRecord(RunSummary):
@@ -44,3 +51,41 @@ class RunRecord(RunSummary):
     workflow: Workflow
     params: dict[str, Any]
     nodes: list[NodeRunRecord]
+
+
+class MetricValue(BaseModel):
+    """One number of a node output, with its interval and sample size when
+    the output has them; ``text`` for a value that is not a number."""
+
+    value: float | None = None
+    lower: float | None = None
+    upper: float | None = None
+    n: int | None = None
+    text: str | None = None
+
+
+class MetricPair(BaseModel):
+    node_id: str
+    metric: str
+    a: MetricValue | None
+    b: MetricValue | None
+
+
+class SettingDiff(BaseModel):
+    """A config field of a node with other values in the two runs."""
+
+    node_id: str
+    field: str
+    a: Any = None
+    b: Any = None
+
+
+class RunComparison(BaseModel):
+    a: RunSummary
+    b: RunSummary
+    duration_s: tuple[float | None, float | None]
+    settings: list[SettingDiff]
+    # Node ids in one run only.
+    only_a: list[str]
+    only_b: list[str]
+    metrics: list[MetricPair]
