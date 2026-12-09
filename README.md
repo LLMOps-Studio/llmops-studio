@@ -249,7 +249,9 @@ All paths start with `/api/v1`. `{agent}` is `/teams/{team}/agents/{agent}` and 
 | `GET, POST /assets`, `GET /assets/{id}` | signed in / `asset.write` | Datasets (JSONL) and corpora (PDF, TXT) of the project with their versions. `POST` is a multipart upload; it gives version 1. |
 | `POST /assets/{id}/versions`, `POST /assets/{id}/rows` | `asset.write` | A new version from a file, or from edited rows. The same content gives the existing version (`created: false`). |
 | `GET /assets/{id}/versions/{n}/rows` | signed in | The rows of one dataset version. |
+| `POST /assets/{id}/rows:append` | `asset.write` | A new dataset version: the rows of the latest version, then the new rows (e.g. bad memory turns for the golden set). |
 | `GET, POST /prompts`, `GET /prompts/{id}`, `POST /prompts/{id}/versions` | signed in / `asset.write` | The prompt store: saved prompts with immutable versions and the agent versions that use each. |
+| `GET /prompts/{id}/diff?base=&head=` | signed in | Line diff of the system text and the template of two versions. |
 | `GET /prompts/in-use` | `version.read` | The prompts in the specs of agent versions. |
 | `GET, PUT {agent}/gate-settings` | `agent.read` / `agent.update` | The suite, dataset version and stricter thresholds of the agent's gates. |
 | `GET /observability` | signed in | Latency p50/p95/p99, TTFT, tokens and rejections per key and model, from the gateway metrics. |
@@ -295,15 +297,22 @@ alembic revision --autogenerate --rev-id 0004 -m "add column x"
 
 A lab node sends one request to a lab service and gives the JSON answer on its `lab_result` output. The studio does not import the labs. Each lab runs as its own service. The node config is the request body, thus the canvas makes the form from the config schema.
 
-| Node type | Lab | Request |
-|---|---|---|
-| `code_review` | review-lab | `POST /review` |
-| `schema_extract` | schema-lab | `POST /extract` |
-| `memory_chat` | memory-lab | `POST /chat` |
-| `prompt_evaluate` | promptops-lab | `POST /evaluate` |
-| `rag_benchmark` | rag-benchmark-lab | `POST /benchmark` |
+The labs also run alone: the UI lab pages call them directly, without a workflow. A lab node is the same lab call as a step of a multi-step workflow.
 
-If the lab does not answer, or answers with an error status, the node fails. The error message names the lab and the request.
+| Node type | Lab | Request | Answer model |
+|---|---|---|---|
+| `code_review` | review-lab | `POST /review` | `ReviewReport`: summary and findings with `source` (bandit, pylint, ast, llm) |
+| `schema_extract` | schema-lab | `POST /extract` | `Extraction` |
+| `schema_probe` | schema-lab | `POST /probe/empty-input` | `ProbeReport`: refusal rate on texts with no data |
+| `memory_chat` | memory-lab | `POST /chat` | `ChatTurn` |
+| `memory_consistency` | memory-lab | `POST /consistency` | `ConsistencyReport` |
+| `prompt_run` | promptops-lab | `POST /run` | `PromptRunReport`: outputs and determinism |
+| `prompt_evaluate` | promptops-lab | `POST /evaluate` | `PromptEvaluation` |
+| `rag_benchmark` | rag-benchmark-lab | `POST /benchmark` | `RagBenchmarkReport` |
+
+The node fails when the lab does not answer, answers with an error status, or gives an answer without the fields of its answer model (`nodes/lab_results.py`). The error message names the lab and the request. Other fields of the answer stay in the result.
+
+`rag_benchmark` takes the document as `raw_text` or as `corpus_sha256`, an uploaded corpus version. The node reads the corpus from `STUDIO_UPLOADS_DIR`. The text of a PDF comes from the lab's `POST /extract-document`.
 
 ## Tests
 

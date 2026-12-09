@@ -47,6 +47,13 @@ class UploadStorage:
             raise NotFoundError(f"the file {sha[:12]} is missing from the uploads")
         return path.read_bytes()
 
+    def media_type(self, sha: str, choices: tuple[MediaType, ...]) -> MediaType:
+        """The type of the stored file of ``sha``, one of ``choices``."""
+        for choice in choices:
+            if self.path(sha, choice).is_file():
+                return choice
+        raise NotFoundError(f"the file {sha[:12]} is missing from the uploads")
+
     def path(self, sha: str, media_type: MediaType) -> Path:
         if len(sha) != 64 or not all(char in "0123456789abcdef" for char in sha):
             raise NotFoundError(f"'{sha}' is not a sha256")

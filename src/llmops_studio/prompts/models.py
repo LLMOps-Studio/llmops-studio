@@ -1,6 +1,7 @@
 """Models of the prompt store: named prompts with immutable versions."""
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -50,3 +51,17 @@ class PromptDetail(PromptRecord):
 class PromptVersionCreated(PromptVersionRecord):
     # False: the same text was already a version; nothing was added.
     created: bool
+
+
+class DiffLine(BaseModel):
+    op: Literal[" ", "-", "+"]
+    text: str
+
+
+class PromptDiff(BaseModel):
+    """Line diff of two versions of one prompt: base → head."""
+
+    base: int
+    head: int
+    system: list[DiffLine]
+    template: list[DiffLine]

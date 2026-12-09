@@ -7,6 +7,7 @@ nodes import this package, so the package itself imports no service.
 from .checks import UploadRules
 from .models import (
     ASSET_NAME,
+    AppendRows,
     AssetDetail,
     AssetKind,
     AssetRecord,
@@ -20,6 +21,7 @@ from .storage import UploadStorage
 
 __all__ = [
     "ASSET_NAME",
+    "AppendRows",
     "AssetDetail",
     "AssetKind",
     "AssetRecord",

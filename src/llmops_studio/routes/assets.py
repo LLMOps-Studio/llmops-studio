@@ -6,6 +6,7 @@ from fastapi import APIRouter, File, Form, Query, Request, UploadFile
 
 from llmops_studio.assets import (
     ASSET_NAME,
+    AppendRows,
     AssetDetail,
     AssetKind,
     AssetRecord,
@@ -30,6 +31,13 @@ class AssetRoutes:
             ("/{asset_id}", self.get_asset, "GET", AssetDetail, 200),
             ("/{asset_id}/versions", self.add_file, "POST", AssetVersionCreated, 201),
             ("/{asset_id}/rows", self.add_rows, "POST", AssetVersionCreated, 201),
+            (
+                "/{asset_id}/rows:append",
+                self.append_rows,
+                "POST",
+                AssetVersionCreated,
+                201,
+            ),
             ("/{asset_id}/versions/{number}/rows", self.rows, "GET", AssetRows, 200),
         ]
         for path, endpoint, method, model, status in routes:
@@ -89,6 +97,15 @@ class AssetRoutes:
     ) -> AssetVersionCreated:
         """A new dataset version from rows: a golden set edited in the UI."""
         return await self._service.add_rows(
+            await self._auth.principal(request), asset_id, body
+        )
+
+    async def append_rows(
+        self, asset_id: int, body: AppendRows, request: Request
+    ) -> AssetVersionCreated:
+        """A new dataset version with ``rows`` after the rows of the latest
+        version, e.g. bad turns of a memory chat for the golden set."""
+        return await self._service.append_rows(
             await self._auth.principal(request), asset_id, body
         )
 

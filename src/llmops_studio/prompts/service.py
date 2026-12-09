@@ -26,9 +26,11 @@ from llmops_studio.errors import ConflictError, InvalidInputError, NotFoundError
 from llmops_studio.nodes.sources import PromptTemplateNode
 from llmops_studio.projects import ProjectDirectory
 
+from .diff import TextDiff
 from .models import (
     PromptCreate,
     PromptDetail,
+    PromptDiff,
     PromptRecord,
     PromptText,
     PromptVersionCreated,
@@ -73,6 +75,18 @@ class PromptStore:
                 for row in versions
             ]
             return PromptDetail(**record.model_dump(), history=history)
+
+    async def diff(self, prompt_id: int, base: int, head: int) -> PromptDiff:
+        async with self._database.session() as session:
+            await self._find(session, prompt_id)
+            old = await self._version(session, prompt_id, base)
+            new = await self._version(session, prompt_id, head)
+        return PromptDiff(
+            base=base,
+            head=head,
+            system=TextDiff.lines(old.system, new.system),
+            template=TextDiff.lines(old.template, new.template),
+        )
 
     async def create(self, principal: Principal, body: PromptCreate) -> PromptDetail:
         self._policy.require(principal, "asset.write")
@@ -226,6 +240,20 @@ class PromptStore:
                 RegistryService.ref(team, agent, version.number)
             )
         return used
+
+    @staticmethod
+    async def _version(
+        session: AsyncSession, prompt_id: int, number: int
+    ) -> PromptVersionRow:
+        version = await session.scalar(
+            select(PromptVersionRow).where(
+                PromptVersionRow.prompt_id == prompt_id,
+                PromptVersionRow.number == number,
+            )
+        )
+        if version is None:
+            raise NotFoundError(f"prompt {prompt_id} has no version {number}")
+        return version
 
     @staticmethod
     async def _find(session: AsyncSession, prompt_id: int) -> tuple[PromptRow, str]:

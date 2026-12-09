@@ -38,10 +38,13 @@ class LabClient:
         )
 
     async def post(self, lab: str, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        return await self._send(lab, path, json=body)
+
+    async def _send(self, lab: str, path: str, **content: Any) -> dict[str, Any]:
         if lab not in self._urls:
             raise LabCallError(lab, path, "unknown lab")
         try:
-            response = await self._client.post(self._urls[lab] + path, json=body)
+            response = await self._client.post(self._urls[lab] + path, **content)
         except httpx.HTTPError as error:
             raise LabCallError(lab, path, f"{type(error).__name__}: {error}") from error
         if response.is_error:
@@ -49,6 +52,12 @@ class LabClient:
                 lab, path, f"HTTP {response.status_code}: {response.text[:500]}"
             )
         return response.json()
+
+    async def upload(
+        self, lab: str, path: str, filename: str, content: bytes
+    ) -> dict[str, Any]:
+        """Posts one file as multipart form field ``file``."""
+        return await self._send(lab, path, files={"file": (filename, content)})
 
     async def close(self) -> None:
         await self._client.aclose()

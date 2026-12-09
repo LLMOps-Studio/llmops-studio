@@ -75,6 +75,14 @@ class AssetRows(BaseModel):
     rows: list[dict[str, Any]]
 
 
+class AppendRows(BaseModel):
+    """Rows to add at the end of the latest version, e.g. bad turns of a
+    memory chat that go into the golden set."""
+
+    rows: list[dict[str, Any]] = Field(min_length=1, max_length=1000)
+    note: str = Field(default="", max_length=2000)
+
+
 class RowsVersion(BaseModel):
     """A new dataset version from rows, e.g. a golden set edited in the UI."""
 

@@ -53,3 +53,34 @@ class TestPromptStore:
 
     def test_viewer_cannot_write(self, gates):
         assert self.create(gates.users["viewer"]).status_code == 403
+
+    def test_diff_of_two_versions(self, gates):
+        prompt = self.create(
+            gates.admin, template="Ticket: {text}\nAnswer briefly."
+        ).json()
+        gates.admin.post(
+            f"{PROMPTS}/{prompt['id']}/versions",
+            json={"system": "Be kind.", "template": "Ticket: {text}\nAnswer in steps."},
+        )
+
+        response = gates.users["viewer"].get(
+            f"{PROMPTS}/{prompt['id']}/diff", params={"base": 1, "head": 2}
+        )
+
+        assert response.status_code == 200, response.text
+        diff = response.json()
+        assert [(line["op"], line["text"]) for line in diff["template"]] == [
+            (" ", "Ticket: {text}"),
+            ("-", "Answer briefly."),
+            ("+", "Answer in steps."),
+        ]
+        assert diff["system"] == [{"op": "+", "text": "Be kind."}]
+
+    def test_diff_with_a_missing_version_is_404(self, gates):
+        prompt = self.create(gates.admin).json()
+
+        response = gates.admin.get(
+            f"{PROMPTS}/{prompt['id']}/diff", params={"base": 1, "head": 9}
+        )
+
+        assert response.status_code == 404

@@ -23,6 +23,7 @@ from llmops_studio.projects import ProjectDirectory
 
 from .checks import UploadRules
 from .models import (
+    AppendRows,
     AssetDetail,
     AssetKind,
     AssetRecord,
@@ -150,6 +151,32 @@ class AssetService:
             if asset.kind != AssetKind.DATASET.value:
                 raise InvalidInputError("only a dataset has rows")
         checked = self._rules.check_rows(body.rows, self._required(body.suite))
+        return await self._new_version(principal, asset_id, checked, body.note)
+
+    async def append_rows(
+        self, principal: Principal, asset_id: int, body: AppendRows
+    ) -> AssetVersionCreated:
+        """A new dataset version: the latest rows and ``body.rows`` after them.
+
+        The new rows need the fields that every row of the latest version has.
+        """
+        self._policy.require(principal, "asset.write")
+        async with self._database.session() as session:
+            asset, _ = await self._find(session, asset_id)
+            if asset.kind != AssetKind.DATASET.value:
+                raise InvalidInputError("only a dataset has rows")
+            latest = await session.scalar(
+                select(AssetVersionRow)
+                .where(AssetVersionRow.asset_id == asset_id)
+                .order_by(AssetVersionRow.number.desc())
+                .limit(1)
+            )
+        existing = self._rules.parse_jsonl(
+            self._storage.read(latest.sha256, MediaType.JSONL)
+        )
+        # Row numbers in an error count the new rows only.
+        self._rules.check_rows(body.rows, list(latest.fields))
+        checked = self._rules.check_rows(existing + body.rows)
         return await self._new_version(principal, asset_id, checked, body.note)
 
     async def rows(

@@ -1,12 +1,13 @@
 """The prompt store of the project: ``/api/v1/prompts``."""
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 
 from llmops_studio.auth import Authenticator
 from llmops_studio.catalog import PromptCatalog, PromptEntry
 from llmops_studio.prompts import (
     PromptCreate,
     PromptDetail,
+    PromptDiff,
     PromptRecord,
     PromptStore,
     PromptText,
@@ -27,6 +28,7 @@ class PromptRoutes:
             ("", self.create, "POST", PromptDetail, 201),
             ("/in-use", self.in_use, "GET", list[PromptEntry], 200),
             ("/{prompt_id}", self.get_prompt, "GET", PromptDetail, 200),
+            ("/{prompt_id}/diff", self.diff, "GET", PromptDiff, 200),
             (
                 "/{prompt_id}/versions",
                 self.add_version,
@@ -60,6 +62,17 @@ class PromptRoutes:
     async def get_prompt(self, prompt_id: int, request: Request) -> PromptDetail:
         await self._auth.principal(request)
         return await self._store.get(prompt_id)
+
+    async def diff(
+        self,
+        prompt_id: int,
+        request: Request,
+        base: int = Query(ge=1),
+        head: int = Query(ge=1),
+    ) -> PromptDiff:
+        """Line diff of the system text and the template of two versions."""
+        await self._auth.principal(request)
+        return await self._store.diff(prompt_id, base, head)
 
     async def add_version(
         self, prompt_id: int, body: PromptText, request: Request

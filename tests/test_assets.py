@@ -153,6 +153,47 @@ class TestAssetApi:
         old = gates.admin.get(rows_path).json()
         assert old["total"] == 3 and old["rows"][0]["label"] == "refund"
 
+    def test_appended_rows_follow_the_latest_rows(self, gates):
+        asset = self.upload(gates.admin).json()
+        bad_turn = {
+            "id": "m1",
+            "text": "Where is my order?",
+            "label": "refund",
+            "turn": 3,
+        }
+
+        response = gates.admin.post(
+            f"{ASSETS}/{asset['id']}/rows:append",
+            json={"rows": [bad_turn], "note": "memory chat turn 3"},
+        )
+
+        assert response.status_code == 201, response.text
+        version = response.json()
+        assert version["number"] == 2 and version["rows"] == 4
+        assert version["note"] == "memory chat turn 3"
+        rows = gates.admin.get(f"{ASSETS}/{asset['id']}/versions/2/rows").json()["rows"]
+        assert rows[0]["id"] == "u0" and rows[-1] == bad_turn
+
+    def test_appended_row_needs_the_dataset_fields(self, gates):
+        asset = self.upload(gates.admin).json()
+
+        response = gates.admin.post(
+            f"{ASSETS}/{asset['id']}/rows:append", json={"rows": [{"text": "no id"}]}
+        )
+
+        assert response.status_code == 422
+        assert "row 1 has no field id, label" in response.json()["error"]["message"]
+
+    def test_viewer_cannot_append(self, gates):
+        asset = self.upload(gates.admin).json()
+
+        response = gates.users["viewer"].post(
+            f"{ASSETS}/{asset['id']}/rows:append",
+            json={"rows": [{"id": "x", "text": "t", "label": "refund"}]},
+        )
+
+        assert response.status_code == 403
+
     def test_same_content_adds_no_version(self, gates):
         asset = self.upload(gates.admin).json()
 
