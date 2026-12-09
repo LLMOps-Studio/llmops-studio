@@ -1,6 +1,7 @@
 """Datasets and corpora of a project, with immutable versions."""
 
 from datetime import UTC, datetime
+from typing import ClassVar
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -38,6 +39,11 @@ from .storage import UploadStorage
 
 
 class AssetService:
+    HTTP_TYPES: ClassVar[dict[MediaType, str]] = {
+        MediaType.JSONL: "application/jsonl",
+        MediaType.PDF: "application/pdf",
+        MediaType.TXT: "text/plain; charset=utf-8",
+    }
     """Every change of content is a new version; a version never changes.
 
     The same content as an existing version of the asset adds nothing and
@@ -193,6 +199,19 @@ class AssetService:
             total=len(rows),
             offset=offset,
             rows=rows[offset : offset + limit],
+        )
+
+    async def file(self, asset_id: int, number: int) -> tuple[bytes, str, str]:
+        """The bytes, the HTTP media type and a file name of one version."""
+        async with self._database.session() as session:
+            asset, _ = await self._find(session, asset_id)
+            version = await self._find_version(session, asset_id, number)
+        media_type = MediaType(version.media_type)
+        content = self._storage.read(version.sha256, media_type)
+        return (
+            content,
+            self.HTTP_TYPES[media_type],
+            f"{asset.name}-v{number}.{media_type.value}",
         )
 
     async def version_by_id(self, version_id: int) -> AssetVersionRow:

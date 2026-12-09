@@ -249,6 +249,7 @@ All paths start with `/api/v1`. `{agent}` is `/teams/{team}/agents/{agent}` and 
 | `GET, POST /assets`, `GET /assets/{id}` | signed in / `asset.write` | Datasets (JSONL) and corpora (PDF, TXT) of the project with their versions. `POST` is a multipart upload; it gives version 1. |
 | `POST /assets/{id}/versions`, `POST /assets/{id}/rows` | `asset.write` | A new version from a file, or from edited rows. The same content gives the existing version (`created: false`). |
 | `GET /assets/{id}/versions/{n}/rows` | signed in | The rows of one dataset version. |
+| `GET /assets/{id}/versions/{n}/file` | signed in | The stored file of one version. |
 | `POST /assets/{id}/rows:append` | `asset.write` | A new dataset version: the rows of the latest version, then the new rows (e.g. bad memory turns for the golden set). |
 | `GET, POST /prompts`, `GET /prompts/{id}`, `POST /prompts/{id}/versions` | signed in / `asset.write` | The prompt store: saved prompts with immutable versions and the agent versions that use each. |
 | `GET /prompts/{id}/diff?base=&head=` | signed in | Line diff of the system text and the template of two versions. |

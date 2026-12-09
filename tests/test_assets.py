@@ -214,6 +214,18 @@ class TestAssetApi:
         response = gates.admin.get(f"{ASSETS}/{asset['id']}/versions/1/rows")
         assert response.status_code == 422
 
+    def test_file_of_a_version(self, gates):
+        asset = self.upload(
+            gates.admin, kind="corpus", content=b"Refund policy."
+        ).json()
+
+        response = gates.users["viewer"].get(f"{ASSETS}/{asset['id']}/versions/1/file")
+
+        assert response.status_code == 200
+        assert response.content == b"Refund policy."
+        assert response.headers["content-type"].startswith("text/plain")
+        assert "golden-v1.txt" in response.headers["content-disposition"]
+
     def test_viewer_cannot_upload_but_engineer_can(self, gates):
         assert self.upload(gates.users["viewer"]).status_code == 403
         engineer = gates.add_user("eng", "engineer")

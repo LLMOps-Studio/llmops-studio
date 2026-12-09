@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, Query, Request, UploadFile
+from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile
 
 from llmops_studio.assets import (
     ASSET_NAME,
@@ -40,6 +40,13 @@ class AssetRoutes:
             ),
             ("/{asset_id}/versions/{number}/rows", self.rows, "GET", AssetRows, 200),
         ]
+        self.router.add_api_route(
+            "/{asset_id}/versions/{number}/file",
+            self.file,
+            methods=["GET"],
+            response_class=Response,
+            responses={200: {"content": {"application/octet-stream": {}}}},
+        )
         for path, endpoint, method, model, status in routes:
             self.router.add_api_route(
                 path,
@@ -119,6 +126,16 @@ class AssetRoutes:
     ) -> AssetRows:
         await self._auth.principal(request)
         return await self._service.rows(asset_id, number, offset, limit)
+
+    async def file(self, asset_id: int, number: int, request: Request) -> Response:
+        """The stored file of one version, e.g. a corpus for the RAG lab."""
+        await self._auth.principal(request)
+        content, media_type, filename = await self._service.file(asset_id, number)
+        return Response(
+            content,
+            media_type=media_type,
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
 
     @staticmethod
     async def read(file: UploadFile) -> bytes:
