@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import httpx
 
@@ -69,3 +70,72 @@ class UpstreamAnswer:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         body = {"choices": [{"message": {"content": "yes"}}], "usage": {}}
         return httpx.Response(200, json=body, headers=self.headers)
+
+
+class TestStreamedChat:
+    """The client streams; the gateway's times win over its own."""
+
+    @staticmethod
+    def events(*chunks: dict) -> bytes:
+        lines = [f"data: {json.dumps(chunk)}\n\n" for chunk in chunks]
+        return ("".join(lines) + "data: [DONE]\n\n").encode()
+
+    def reply(self, body: bytes):
+        seen = {}
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            seen.update(json.loads(request.content))
+            return httpx.Response(
+                200, content=body, headers={"content-type": "text/event-stream"}
+            )
+
+        client = GatewayChatClient(
+            "http://gateway:8080", transport=httpx.MockTransport(answer)
+        )
+        message = ChatMessage(role="user", content="hi")
+        return asyncio.run(client.chat("mock", [message], 0.0, 8)), seen
+
+    def test_text_tokens_and_gateway_times(self):
+        body = self.events(
+            {"choices": [{"delta": {"role": "assistant", "content": ""}}]},
+            {"choices": [{"delta": {"content": "Hel"}}]},
+            {"choices": [{"delta": {"content": "lo"}}]},
+            {
+                "choices": [],
+                "usage": {"prompt_tokens": 7, "completion_tokens": 2},
+                "x_llmops": {"upstream_s": 0.4, "first_token_s": 0.1},
+            },
+        )
+
+        reply, request = self.reply(body)
+
+        assert request["stream"] is True
+        assert request["stream_options"] == {"include_usage": True}
+        assert reply.output == "Hello"
+        assert (reply.latency_s, reply.ttft_s) == (0.4, 0.1)
+        assert (reply.prompt_tokens, reply.completion_tokens) == (7, 2)
+
+    def test_without_gateway_times_the_client_measures(self):
+        body = self.events({"choices": [{"delta": {"content": "ok"}}]})
+
+        reply, _ = self.reply(body)
+
+        assert reply.output == "ok"
+        assert reply.ttft_s is not None
+        assert 0 <= reply.ttft_s <= reply.latency_s
+        assert reply.completion_tokens is None
+
+    def test_an_error_status_raises(self):
+        def refuse(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(429, json={"error": {"code": "rate_limited"}})
+
+        client = GatewayChatClient(
+            "http://gateway:8080", transport=httpx.MockTransport(refuse)
+        )
+        message = ChatMessage(role="user", content="hi")
+        try:
+            asyncio.run(client.chat("mock", [message], 0.0, 8))
+        except httpx.HTTPStatusError as error:
+            assert error.response.status_code == 429
+        else:
+            raise AssertionError("a 429 must raise")

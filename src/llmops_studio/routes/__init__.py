@@ -7,6 +7,7 @@ from .fleet import FleetRoutes
 from .gates import GateRoutes
 from .nodes import NodeRoutes
 from .prompts import PromptRoutes
+from .providers import ProviderRoutes
 from .runs import RunRoutes
 from .system import SystemRoutes
 from .workflows import WorkflowRoutes
@@ -21,6 +22,7 @@ __all__ = [
     "GateRoutes",
     "NodeRoutes",
     "PromptRoutes",
+    "ProviderRoutes",
     "RunRoutes",
     "SystemRoutes",
     "WorkflowRoutes",

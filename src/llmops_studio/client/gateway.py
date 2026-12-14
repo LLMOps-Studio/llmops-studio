@@ -8,18 +8,20 @@ import httpx
 from llmops_common.client.auth import GatewayAuth
 
 from .models import ChatMessage, ChatReply
+from .stream import ChatStreamReader
 
 
 class GatewayChatClient:
-    """Sends one chat completion per call and measures its latency.
+    """Streams one chat completion per call and measures its latency.
 
     Every model call of a workflow goes through the gateway: it applies the
     API key, rate limits, token caps and the egress policy.
 
-    The latency is the gateway's X-Upstream-Seconds: the time with the
-    provider, without the wait for a rate-limit turn, a concurrency slot or
-    a retry. Without the header (an older gateway), it is the time of the
-    whole call.
+    The latency and the time to the first token are the gateway's: the
+    time with the provider, without the wait for a rate-limit turn, a
+    concurrency slot or a retry (``x_llmops`` of the usage chunk). An
+    older gateway that does not stream gives a JSON answer; then the
+    latency is its X-Upstream-Seconds header, or the time of the call.
     """
 
     UPSTREAM_SECONDS_HEADER = "X-Upstream-Seconds"
@@ -106,17 +108,30 @@ class GatewayChatClient:
         max_tokens: int,
     ) -> ChatReply:
         started = time.perf_counter()
-        response = await self._client.post(
-            "/v1/chat/completions",
-            json={
-                "model": model,
-                "messages": [message.model_dump() for message in messages],
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-                "stream": False,
-            },
-        )
-        latency_s = self.upstream_seconds(response, time.perf_counter() - started)
+        request = {
+            "model": model,
+            "messages": [message.model_dump() for message in messages],
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        async with self._client.stream(
+            "POST", "/v1/chat/completions", json=request
+        ) as response:
+            if response.is_error or not response.headers.get(
+                "content-type", ""
+            ).startswith("text/event-stream"):
+                await response.aread()
+                return self._complete(response, time.perf_counter() - started)
+            reader = ChatStreamReader(started)
+            async for line in response.aiter_lines():
+                reader.feed(line)
+        return reader.reply(time.perf_counter() - started)
+
+    def _complete(self, response: httpx.Response, elapsed_s: float) -> ChatReply:
+        """A complete JSON answer (a server that does not stream)."""
+        latency_s = self.upstream_seconds(response, elapsed_s)
         response.raise_for_status()
         body = response.json()
         usage = body.get("usage") or {}

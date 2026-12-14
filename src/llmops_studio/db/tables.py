@@ -9,6 +9,7 @@ from typing import Any, ClassVar
 
 from sqlalchemy import (
     JSON,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -386,3 +387,18 @@ class AuditRow(Base):
     target: Mapped[str] = mapped_column(String(200))
     reason: Mapped[str] = mapped_column(Text, default="")
     detail: Mapped[dict[str, Any]]
+
+
+class ProviderPriceRow(Base):
+    """The price of one provider per 1M tokens, set by a platform admin.
+    No row: the price is 0 and no cost is shown."""
+
+    __tablename__ = "provider_prices"
+
+    provider: Mapped[str] = mapped_column(String(64), primary_key=True)
+    input_per_million: Mapped[float] = mapped_column(Float, default=0.0)
+    output_per_million: Mapped[float] = mapped_column(Float, default=0.0)
+    updated_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    updated_at: Mapped[datetime]

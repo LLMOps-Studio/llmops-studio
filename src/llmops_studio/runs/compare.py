@@ -10,7 +10,7 @@ from .models import MetricPair, MetricValue, RunComparison, RunRecord, SettingDi
 class RunComparer:
     """Nodes match by id. For each node, the config fields that differ and
     the numbers of its outputs: rates with their interval and n, latency
-    p50/p95 with n, the verdict of a gate and the top-level numbers of a lab
+    p50/p95 with n (and TTFT, tokens/s when known), the verdict of a gate and the top-level numbers of a lab
     answer."""
 
     def compare(self, a: RunRecord, b: RunRecord) -> RunComparison:
@@ -81,10 +81,21 @@ class RunComparer:
             )
             return [(label, metric)]
         if {"p50", "p95", "n"} <= value.keys():
-            return [
+            pairs = [
                 (f"{port} p50 s", MetricValue(value=value["p50"], n=value["n"])),
                 (f"{port} p95 s", MetricValue(value=value["p95"], n=value["n"])),
             ]
+            if value.get("ttft_p50") is not None:
+                n = value.get("ttft_n")
+                pairs += [
+                    (f"{port} TTFT p50 s", MetricValue(value=value["ttft_p50"], n=n)),
+                    (f"{port} TTFT p95 s", MetricValue(value=value["ttft_p95"], n=n)),
+                ]
+            if value.get("tokens_per_s") is not None:
+                pairs.append(
+                    (f"{port} tokens/s", MetricValue(value=value["tokens_per_s"]))
+                )
+            return pairs
         if "verdict" in value:
             return [(port, MetricValue(text=str(value["verdict"])))]
         if {"lab", "endpoint", "data"} <= value.keys():

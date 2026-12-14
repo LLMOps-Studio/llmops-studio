@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from llmops_studio.client.models import LabStatus
+
 
 class GatewayStatus(BaseModel):
     reachable: bool
@@ -21,6 +23,7 @@ class SystemStatus(BaseModel):
     executor: Literal["inline", "celery"]
     gateway: GatewayStatus
     runs: RunCounts
+    labs: list[LabStatus] = []
 
 
 class ModelList(BaseModel):

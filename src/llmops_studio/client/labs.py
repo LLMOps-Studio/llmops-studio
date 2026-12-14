@@ -31,6 +31,10 @@ class LabClient:
         self._urls = {lab: url.rstrip("/") for lab, url in urls.items()}
         self._client = httpx.AsyncClient(timeout=timeout_s, transport=transport)
 
+    @property
+    def urls(self) -> dict[str, str]:
+        return dict(self._urls)
+
     @classmethod
     def from_env(cls) -> "LabClient":
         return cls(

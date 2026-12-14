@@ -156,7 +156,7 @@ class LatencyProfileNode(Node):
         type="latency_profile",
         title="Latency profile",
         category="check",
-        description="Latency percentiles and tokens per second.",
+        description="Latency percentiles, time to first token and tokens per second.",
         inputs=[Port(name="predictions", type=PortType.PREDICTIONS)],
         outputs=[Port(name="latency", type=PortType.LATENCY)],
         timeout_s=60,
@@ -170,6 +170,7 @@ class LatencyProfileNode(Node):
         samples = [row.latency_s for row in rows if row.latency_s is not None]
         timed = [row for row in rows if row.completion_tokens]
         seconds = sum(row.latency_s or 0.0 for row in timed)
+        firsts = [row.ttft_s for row in rows if row.ttft_s is not None]
         return {
             "latency": Latency(
                 n=len(samples),
@@ -183,5 +184,8 @@ class LatencyProfileNode(Node):
                     else None
                 ),
                 samples_s=samples,
+                ttft_n=len(firsts),
+                ttft_p50=Percentiles.of(firsts, 50) if firsts else None,
+                ttft_p95=Percentiles.of(firsts, 95) if firsts else None,
             )
         }

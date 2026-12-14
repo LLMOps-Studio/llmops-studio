@@ -33,6 +33,7 @@ from llmops_studio.routes import (
     GateRoutes,
     NodeRoutes,
     PromptRoutes,
+    ProviderRoutes,
     RunRoutes,
     SystemRoutes,
     WorkflowRoutes,
@@ -95,6 +96,7 @@ class StudioApp(StudioServices):
             NodeRoutes(self.catalog, self.authenticator),
             RunRoutes(self.runs, self.stream, self.authenticator, self.policy),
             WorkflowRoutes(self.workflows, self.authenticator),
+            ProviderRoutes(self.providers, self.authenticator),
         ):
             app.include_router(routes.router)
         app.openapi = functools.partial(self._openapi_schema, app)

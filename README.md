@@ -244,10 +244,13 @@ All paths start with `/api/v1`. `{agent}` is `/teams/{team}/agents/{agent}` and 
 | `GET, POST {agent}/versions`, `GET {version}` | `version.read` / `version.create` | Versions. A spec can refer to a saved prompt version (`prompt_ref`), a corpus version (`corpus_ref`, sha256), RAG settings (`rag`) and a judge model (`judge`). Empty fields do not change the content hash. A version shows its latest stage decision with the note and the admin override mark. |
 | `POST {version}/stage` | by stage | Stage change. |
 | `GET, POST {version}/gates`, `GET /gates`, `GET /gates/{id}` | `gate.read` / `gate.run` | Gate runs with their rates, latency and checks. |
+| `GET /gates/{id}` usage | `gate.read` | A gate run also gives `usage`: the tokens of each model of its run and their cost, and the latency with time to first token (TTFT) and tokens per second. |
 | `GET /gates/compare?a=&b=` | `gate.read` | Two gate runs: the spec fields that differ and the results side by side. A warning when the suites differ. |
 | `GET /fleet` | `agent.read` | Production and candidate versions with their latest gate. |
 | `GET /suites`, `GET /suites/{name}` | signed in | Suite names, a parsed suite with its hash. |
-| `GET /system/status`, `GET /models` | signed in | Gateway, executor and run queue; models of the gateway. |
+| `GET /system/status`, `GET /models` | signed in | Gateway, executor, run queue and the labs of the deployment (`installed`, `healthy`, compose profile); models of the gateway. |
+| `GET /admin/providers`, `PUT /admin/egress` | admin (`platform.admin`) | Providers of the gateway with the API key status (never the key) and the egress allowlist. A change of the allowlist goes to the gateway and to the audit log (`gateway.egress`). |
+| `GET, PUT /admin/prices` | admin (`platform.admin`) | Price per 1M input and output tokens of each provider. No price: 0, and no cost is shown. Audit: `provider.prices`. |
 | `GET /datasets`, `GET /datasets/sample?path=` | signed in | Dataset files with item count, sha256 and the suites that read them; the first rows of one file. |
 | `GET, POST /assets`, `GET /assets/{id}` | signed in / `asset.write` | Datasets (JSONL) and corpora (PDF, TXT) of the project with their versions. `POST` is a multipart upload; it gives version 1. |
 | `POST /assets/{id}/versions`, `POST /assets/{id}/rows` | `asset.write` | A new version from a file, or from edited rows. The same content gives the existing version (`created: false`). |
@@ -259,9 +262,9 @@ All paths start with `/api/v1`. `{agent}` is `/teams/{team}/agents/{agent}` and 
 | `GET /prompts/in-use` | `version.read` | The prompts in the specs of agent versions. |
 | `GET, PUT {agent}/gate-settings` | `agent.read` / `agent.update` | The suite, dataset version and stricter thresholds of the agent's gates. |
 | `GET /observability` | signed in | Latency p50/p95/p99, TTFT, tokens and rejections per key and model, from the gateway metrics. |
-| `POST /runs`, `GET /runs?workflow_id=`, `GET /runs/{id}` | `run.create` / `run.read` | Workflow runs. A run with `workflow_version_id` belongs to that saved workflow version; the workflow must be the same as the version. |
+| `POST /runs`, `GET /runs?workflow_id=`, `GET /runs/{id}` | `run.create` / `run.read` | Workflow runs. A run with `workflow_version_id` belongs to that saved workflow version; the workflow must be the same as the version. A run with a node of a lab that the deployment does not run gets 422 before it starts. `GET /runs/{id}` gives `usage`: tokens per model (generate nodes and the RAG judge) and the cost. |
 | `GET /runs/{id}/version-spec` | `run.read` | An agent version spec from the model, prompt and RAG nodes of a run. `missing` names the parts that the run does not have; `choices` lists the values of a grid. |
-| `GET /runs/compare?a=&b=` | `run.read` | Two runs side by side: config differences of the nodes with the same id, rates with interval and n, latency p50/p95 with n, gate verdicts and lab numbers. |
+| `GET /runs/compare?a=&b=` | `run.read` | Two runs side by side: config differences of the nodes with the same id, rates with interval and n, latency p50/p95 with n, TTFT p50/p95 and tokens per second, gate verdicts and lab numbers. |
 | `GET, POST /workflows`, `GET /workflows/{id}` | signed in / `run.create` | Saved Studio workflows with their versions. |
 | `POST /workflows/{id}/versions`, `GET /workflows/{id}/versions/{n}` | `run.create` / signed in | A new version (the same workflow gives the existing one; node positions alone do not make a version); one version with its YAML and layout. |
 | `GET /runs/{id}/events` | `run.read` | Server-sent events of a run. |
@@ -287,7 +290,8 @@ Swagger UI is at `/docs`. Click **Authorize** and paste an API key: a bearer key
 | `STUDIO_SUITES_DIR`, `STUDIO_DATASETS_DIR` | `suites`, `datasets` | Suite files and their datasets (in git). |
 | `STUDIO_UPLOADS_DIR` | `uploads` | Uploaded datasets and corpora, one file per sha256. studio-core and the workers must share it. |
 | `GATEWAY_URL` | `OLLAMA_HOST`, else `http://localhost:8080` | URL of llmops-gateway. |
-| `REVIEW_LAB_URL`, `MEMORY_LAB_URL`, `SCHEMA_LAB_URL`, `PROMPT_LAB_URL`, `RAG_LAB_URL` | `http://<lab service>:8000` | URLs of the lab services for the lab nodes. |
+| `REVIEW_LAB_URL`, `MEMORY_LAB_URL`, `SCHEMA_LAB_URL`, `PROMPT_LAB_URL`, `RAG_LAB_URL` | `http://<lab service>:8000` | URLs of the lab services for the lab nodes. A lab whose host name does not resolve is not installed: its compose profile does not run. |
+| `GATEWAY_ADMIN_KEY_FILE` | | A file with `LLM_API_KEY=<admin key>`, for the Providers page. Only studio-core needs it. |
 | `CORS_ALLOWED_ORIGINS` | `localhost:5173`, `localhost:3000` | Origins of the UI. |
 
 ### Database migrations

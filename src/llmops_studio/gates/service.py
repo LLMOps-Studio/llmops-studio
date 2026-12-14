@@ -191,7 +191,10 @@ class GateService(RunFinisher):
                 raise NotFoundError(f"gate run {gate_id} does not exist")
             team = await self._team_of(session, row.agent_version_id)
             self._policy.require(principal, "gate.read", team.slug)
-            return await self._record(session, row)
+            record = await self._record(session, row)
+        if record.run_id is not None:
+            record.usage = (await self._runs.get(record.run_id)).usage
+        return record
 
     async def compare(
         self, principal: Principal, a_id: int, b_id: int

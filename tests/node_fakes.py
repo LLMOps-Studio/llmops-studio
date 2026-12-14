@@ -4,8 +4,10 @@ import json
 from pathlib import Path
 from typing import Any, ClassVar
 
-from llmops_studio.client.models import ChatMessage, ChatReply
+from llmops_studio.client.lab_directory import LabDirectory
+from llmops_studio.client.models import ChatMessage, ChatReply, LabStatus
 from llmops_studio.engine import Workflow, WorkflowEdge, WorkflowNode
+from llmops_studio.providers import ProviderReport, ProviderStatus
 
 
 class FakeChatClient:
@@ -184,3 +186,68 @@ class FakeModelDirectory:
             *models,
             {"name": "fast", "model": "good", "details": {"provider": "ollama"}},
         ]
+
+
+class FakeLabDirectory:
+    """Labs of a deployment without DNS: ``installed`` names the labs."""
+
+    def __init__(self, installed: set[str] | None = None) -> None:
+        self.installed_labs = (
+            installed
+            if installed is not None
+            else {"prompt", "schema", "review", "memory", "rag"}
+        )
+
+    async def missing(self, labs: set[str]) -> list[str]:
+        return sorted(labs - self.installed_labs)
+
+    async def statuses(self) -> list[LabStatus]:
+        return [
+            LabStatus(
+                name=lab,
+                profile=LabDirectory.PROFILES[lab],
+                installed=lab in self.installed_labs,
+                healthy=lab in self.installed_labs,
+            )
+            for lab in sorted(LabDirectory.PROFILES)
+        ]
+
+
+class FakeGatewayAdmin:
+    """The admin API of a gateway with Ollama (local) and Groq (remote)."""
+
+    def __init__(self) -> None:
+        self.allowlist = ["api.groq.com"]
+
+    async def providers(self) -> ProviderReport:
+        return ProviderReport(
+            egress_mode="allowlist",
+            allowlist=list(self.allowlist),
+            providers=[
+                ProviderStatus(
+                    name="groq",
+                    kind="openai_compat",
+                    local=False,
+                    host="api.groq.com",
+                    key_env="GROQ_API_KEY",
+                    key_set=True,
+                    allowed="api.groq.com" in self.allowlist,
+                ),
+                ProviderStatus(
+                    name="ollama",
+                    kind="ollama",
+                    local=True,
+                    host="ollama",
+                    key_env="",
+                    key_set=False,
+                    allowed=True,
+                ),
+            ],
+        )
+
+    async def set_allowlist(self, hosts: list[str]) -> ProviderReport:
+        self.allowlist = sorted(set(hosts))
+        return await self.providers()
+
+    async def close(self) -> None:
+        return None

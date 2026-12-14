@@ -46,11 +46,37 @@ class RunSummary(BaseModel):
     workflow_version: str | None = None
 
 
+class ModelUsage(BaseModel):
+    """The tokens of one model in a run, and their cost."""
+
+    model: str
+    # The gateway provider of the model; empty when the gateway does not say.
+    provider: str = ""
+    calls: int
+    prompt_tokens: int
+    completion_tokens: int
+    # None: no price is set for the provider (the price is then 0).
+    cost: float | None = None
+
+
+class RunUsage(BaseModel):
+    """Tokens of the model calls of a run: the generate nodes and the judge
+    of the RAG lab. Calls that report no tokens are not counted."""
+
+    models: list[ModelUsage]
+    prompt_tokens: int
+    completion_tokens: int
+    # The sum of the priced models; None when no model has a price.
+    cost: float | None = None
+
+
 class RunRecord(RunSummary):
     error: str | None
     workflow: Workflow
     params: dict[str, Any]
     nodes: list[NodeRunRecord]
+    # None when the run has no counted call.
+    usage: RunUsage | None = None
 
 
 class MetricValue(BaseModel):

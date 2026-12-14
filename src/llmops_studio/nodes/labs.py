@@ -38,6 +38,11 @@ class LabNode(Node):
     PATH: ClassVar[str]
     ANSWER: ClassVar[type[LabAnswer]]
 
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        if "spec" in cls.__dict__ and "LAB" in cls.__dict__:
+            cls.spec = cls.spec.model_copy(update={"lab": cls.LAB})
+
     async def run(self, inputs: dict[str, Any], context: RunContext) -> dict[str, Any]:
         data = await self.client.post(self.LAB, self.PATH, await self.body())
         return {

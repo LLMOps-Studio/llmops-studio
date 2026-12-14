@@ -49,6 +49,9 @@ class NodeSpec(BaseModel):
     outputs: list[Port] = []
     timeout_s: float = 300.0
     retries: int = 0
+    # The lab service that the node calls; None for a node without a lab.
+    # A deployment without that lab refuses the run, and the UI hides it.
+    lab: str | None = None
 
     def input(self, name: str) -> Port | None:
         return next((port for port in self.inputs if port.name == name), None)

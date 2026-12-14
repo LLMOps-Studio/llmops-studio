@@ -8,7 +8,7 @@ from typing import Any, ClassVar
 from llmops_common.eval.scorer_models import ScorerConfig
 from pydantic import BaseModel, Field, model_validator
 
-from llmops_studio.runs.models import MetricPair
+from llmops_studio.runs.models import MetricPair, RunUsage
 
 
 class SuiteDataset(BaseModel):
@@ -120,6 +120,11 @@ class LatencySummary(BaseModel):
     n: int
     p50: float
     p95: float
+    tokens_per_s: float | None = None
+    # Time to the first token, of the calls that report it.
+    ttft_n: int = 0
+    ttft_p50: float | None = None
+    ttft_p95: float | None = None
 
 
 class CheckSummary(BaseModel):
@@ -192,6 +197,8 @@ class GateRunRecord(BaseModel):
     resolved: ResolvedInputs | None = None
     # None while the gate runs, or when it stopped before the gate node.
     summary: GateSummary | None = None
+    # Tokens and cost of the model calls of the gate run (one gate only).
+    usage: RunUsage | None = None
 
 
 class GateSettings(BaseModel):

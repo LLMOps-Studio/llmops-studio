@@ -53,6 +53,7 @@ class Prediction(BaseModel):
     output: str | None
     expected: str | None
     latency_s: float | None
+    ttft_s: float | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     error: str | None = None
@@ -100,6 +101,10 @@ class Latency(BaseModel):
     tokens_per_s: float | None
     # Raw values, so the gate can apply its own minimum sample size.
     samples_s: list[float]
+    # Time to the first token, of the calls that report it.
+    ttft_n: int = 0
+    ttft_p50: float | None = None
+    ttft_p95: float | None = None
 
 
 class Scores(BaseModel):

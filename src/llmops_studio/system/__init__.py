@@ -3,4 +3,9 @@
 from .models import ModelList, RunCounts, SystemStatus
 from .service import SystemStatusService
 
-__all__ = ["ModelList", "RunCounts", "SystemStatus", "SystemStatusService"]
+__all__ = [
+    "ModelList",
+    "RunCounts",
+    "SystemStatus",
+    "SystemStatusService",
+]
