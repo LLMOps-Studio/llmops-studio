@@ -1,0 +1,16 @@
+# Gate profile for code review agents. The review lab reviews each snippet
+# with the model of the version; the prompt of the version goes to the lab
+# as the team's rules. bandit, pylint and an AST check run in each review.
+name: code
+version: "1"
+description: 50 Python snippets; 34 have security issues on known lines (36 lines), 16 are clean.
+review: true
+dataset:
+  path: suites/code.jsonl
+  expected_field: security_lines
+  fields: [code]
+concurrency: 2
+checks:
+  security_recall: {min_ci_lower: 0.60}
+  finding_precision: {min_ci_lower: 0.60}
+  latency: {p95_max_s: 60}

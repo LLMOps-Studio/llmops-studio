@@ -9,7 +9,6 @@ from typing import Any, ClassVar
 
 from pydantic import Field, ValidationError, model_validator
 
-from llmops_studio.assets import MediaType, UploadStorage
 from llmops_studio.client.errors import LabCallError
 from llmops_studio.client.labs import LabClient
 from llmops_studio.engine import Node, NodeConfig, NodeSpec, Port, PortType, RunContext
@@ -26,6 +25,7 @@ from .lab_results import (
     ReviewReport,
 )
 from .payloads import LabResult
+from .rag import CorpusReader
 
 
 class LabNode(Node):
@@ -231,15 +231,7 @@ class RagBenchmarkNode(LabNode):
         return body
 
     async def corpus_text(self, sha: str) -> str:
-        storage = UploadStorage(self.resources["uploads_dir"])
-        media_type = storage.media_type(sha, (MediaType.TXT, MediaType.PDF))
-        content = storage.read(sha, media_type)
-        if media_type is MediaType.TXT:
-            return content.decode("utf-8")
-        answer = await self.client.upload(
-            self.LAB, "/extract-document", f"{sha[:12]}.pdf", content
-        )
-        return str(answer.get("text", ""))
+        return await CorpusReader(self.resources["uploads_dir"], self.client).text(sha)
 
 
 class PromptRunConfig(LabModelConfig):

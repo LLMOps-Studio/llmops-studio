@@ -23,7 +23,9 @@ from .labs import (
     SchemaExtractNode,
     SchemaProbeNode,
 )
+from .rag import FaithfulnessNode, RetrieveNode
 from .report import ReportNode
+from .review import CodeReviewSetNode, FindingsScorerNode
 from .sources import DatasetLoaderNode, ModelRefNode, PromptTemplateNode
 
 
@@ -48,6 +50,10 @@ class StudioCatalog:
         PromptRunNode,
         PromptEvaluateNode,
         RagBenchmarkNode,
+        RetrieveNode,
+        FaithfulnessNode,
+        CodeReviewSetNode,
+        FindingsScorerNode,
     )
 
     @classmethod

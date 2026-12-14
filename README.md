@@ -140,8 +140,16 @@ checks:
 | `extraction` | `extraction` | 40 items |
 | `rag` | `rag` | 40 items |
 | `chat` | `chat` | 40 items |
+| `code` | `code` | 50 Python snippets: 34 with security issues on 36 known lines, 16 clean |
 
-`scripts/build_suite_data.py` makes the datasets from a fixed seed.
+`scripts/build_suite_data.py` makes the datasets from a fixed seed. `scripts/make_code_suite.py` makes the `code` dataset.
+
+**Code review suite.** A suite with `review: true` does not generate answers. The review lab reviews each snippet (field `code`) with the model of the version. The prompt of the version goes to the lab as the rules of the team (`instructions`). The expected output of an item is its security lines, e.g. `"4,9"`; empty means clean code. `findings_scorer` gives two rates. Only findings of medium or high severity count, and a finding counts for a line at most one line away:
+
+- `security_recall`: the expected lines that a security finding names.
+- `finding_precision`: the security findings that name an expected line.
+
+A failed review names no line, so its lines count as missed. bandit, pylint and the AST check run in each review, so the rates measure the whole reviewer, not the model alone. The suite has no baseline comparison.
 
 **Comparison with the baseline.** `vs_baseline` is a non-inferiority test on the same items. For each metric, the studio calculates the difference p_candidate − p_baseline and its one-sided lower bound at level 1 − alpha (Newcombe's paired score interval). The check passes when the lower bound is at least −margin. It fails when the observed difference is −margin or worse. When the observed difference is better than −margin but the interval is too wide, the result is `NOT_ENOUGH_DATA`, and `n_needed` gives the approximate number of items that is enough. Each metric must pass (intersection-union), so there is no multiplicity correction. The McNemar p-value is in the details for information.
 
@@ -321,8 +329,12 @@ The labs also run alone: the UI lab pages call them directly, without a workflow
 | `prompt_run` | promptops-lab | `POST /run` | `PromptRunReport`: outputs and determinism |
 | `prompt_evaluate` | promptops-lab | `POST /evaluate` | `PromptEvaluation` |
 | `rag_benchmark` | rag-benchmark-lab | `POST /benchmark` | `RagBenchmarkReport` |
+| `retrieve` | rag-benchmark-lab | `POST /retrieve` | A dataset: each item gets the top-k chunks of a corpus in its `context` field |
+| `code_review_set` | review-lab | `POST /review` per item | Predictions: the findings of each item as JSON (the `code` suite) |
 
 The node fails when the lab does not answer, answers with an error status, or gives an answer without the fields of its answer model (`nodes/lab_results.py`). The error message names the lab and the request. Other fields of the answer stay in the result.
+
+**RAG as separate steps.** `retrieve` → `generate` → `faithfulness` is a RAG pipeline on the canvas. `retrieve` needs `corpus_sha256` (an uploaded corpus version), `chunk_size`, `chunk_overlap` and `top_k`. A prompt template uses `{context}` and `{question}`. `faithfulness` asks a judge model that you pick (`judge_model`) if the context supports each answer, yes or no. It gives a rate with its Wilson interval. A failed judge call counts as not supported. The calls of the judge are on its `judgements` output, so the run counts their tokens apart from the model under test.
 
 `rag_benchmark` takes the document as `raw_text` or as `corpus_sha256`, an uploaded corpus version. The node reads the corpus from `STUDIO_UPLOADS_DIR`. The text of a PDF comes from the lab's `POST /extract-document`.
 

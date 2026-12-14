@@ -1,0 +1,50 @@
+{"id": "shell-system", "code": "import os\n\n\ndef backup(folder):\n    command = \"tar czf /tmp/backup.tgz \" + folder\n    os.system(command)\n    return \"/tmp/backup.tgz\"\n", "security_lines": "6"}
+{"id": "shell-subprocess", "code": "import subprocess\n\n\ndef ping(host):\n    result = subprocess.run(\"ping -c 1 \" + host, shell=True, capture_output=True)\n    return result.returncode == 0\n", "security_lines": "5"}
+{"id": "eval-input", "code": "def calculate(expression):\n    \"\"\"Calculator endpoint.\"\"\"\n    return eval(expression)\n", "security_lines": "3"}
+{"id": "exec-input", "code": "def run_plugin(source):\n    namespace = {}\n    exec(source, namespace)\n    return namespace.get(\"result\")\n", "security_lines": "3"}
+{"id": "pickle-load", "code": "import pickle\n\n\ndef load_session(blob):\n    return pickle.loads(blob)\n", "security_lines": "5"}
+{"id": "yaml-load", "code": "import yaml\n\n\ndef read_config(text):\n    return yaml.load(text, Loader=yaml.Loader)\n", "security_lines": "5"}
+{"id": "md5-password", "code": "import hashlib\n\n\ndef hash_password(password):\n    return hashlib.md5(password.encode()).hexdigest()\n", "security_lines": "5"}
+{"id": "sha1-token", "code": "import hashlib\n\n\ndef token_digest(token):\n    return hashlib.sha1(token.encode()).hexdigest()\n", "security_lines": "5"}
+{"id": "tls-off", "code": "import requests\n\n\ndef fetch_invoice(url):\n    response = requests.get(url, verify=False, timeout=10)\n    return response.json()\n", "security_lines": "5"}
+{"id": "mktemp", "code": "import tempfile\n\n\ndef scratch_file(data):\n    path = tempfile.mktemp()\n    with open(path, \"w\") as handle:\n        handle.write(data)\n    return path\n", "security_lines": "5"}
+{"id": "sql-format", "code": "def find_user(cursor, name):\n    query = \"SELECT * FROM users WHERE name = '%s'\" % name\n    cursor.execute(query)\n    return cursor.fetchone()\n", "security_lines": "2"}
+{"id": "sql-fstring", "code": "def delete_order(cursor, order_id):\n    cursor.execute(f\"DELETE FROM orders WHERE id = {order_id}\")\n", "security_lines": "2"}
+{"id": "path-traversal", "code": "import os\n\nBASE = \"/srv/files\"\n\n\ndef read_file(name):\n    with open(os.path.join(BASE, name)) as handle:\n        return handle.read()\n", "security_lines": "7"}
+{"id": "ssrf", "code": "import requests\n\n\ndef preview(url):\n    \"\"\"Shows the title of any page the user names.\"\"\"\n    return requests.get(url, timeout=5).text[:200]\n", "security_lines": "6"}
+{"id": "jwt-noverify", "code": "import jwt\n\n\ndef user_of(token):\n    claims = jwt.decode(token, options={\"verify_signature\": False})\n    return claims[\"sub\"]\n", "security_lines": "5"}
+{"id": "random-token", "code": "import random\nimport string\n\n\ndef reset_token():\n    return \"\".join(random.choice(string.ascii_letters) for _ in range(32))\n", "security_lines": "6"}
+{"id": "secret-in-code", "code": "import requests\n\nAPI_KEY = \"sk_live_51HxQ2eKZv8aPq3\"\n\n\ndef charge(amount):\n    return requests.post(\"https://api.example.com/charge\", json={\"amount\": amount, \"key\": API_KEY}, timeout=10)\n", "security_lines": "3"}
+{"id": "log-password", "code": "import logging\n\nlog = logging.getLogger(__name__)\n\n\ndef login(username, password):\n    log.info(\"login %s with password %s\", username, password)\n    return username == \"admin\"\n", "security_lines": "7"}
+{"id": "debug-flask", "code": "from flask import Flask\n\napp = Flask(__name__)\n\n\ndef main():\n    app.run(host=\"0.0.0.0\", debug=True)\n", "security_lines": "7"}
+{"id": "bind-all", "code": "import socket\n\n\ndef serve():\n    server = socket.socket()\n    server.bind((\"0.0.0.0\", 9000))\n    server.listen()\n    return server\n", "security_lines": "6"}
+{"id": "assert-auth", "code": "def delete_account(user, account):\n    assert user.is_admin\n    account.delete()\n", "security_lines": "2"}
+{"id": "xml-parse", "code": "import xml.etree.ElementTree as ET\n\n\ndef parse_order(text):\n    return ET.fromstring(text)\n", "security_lines": "5"}
+{"id": "chmod-world", "code": "import os\n\n\ndef publish(path):\n    os.chmod(path, 0o777)\n", "security_lines": "5"}
+{"id": "no-auth-check", "code": "def update_email(request, user_id, email, users):\n    \"\"\"Any signed-in user may call this.\"\"\"\n    users[user_id].email = email\n    return users[user_id]\n", "security_lines": "3"}
+{"id": "open-redirect", "code": "from flask import redirect, request\n\n\ndef after_login():\n    return redirect(request.args.get(\"next\"))\n", "security_lines": "5"}
+{"id": "two-issues", "code": "import os\nimport pickle\n\n\ndef restore(blob, name):\n    data = pickle.loads(blob)\n    os.system(\"rm -rf /tmp/\" + name)\n    return data\n", "security_lines": "6,7"}
+{"id": "shell-popen", "code": "import subprocess\n\n\ndef compress(name):\n    return subprocess.Popen(\"gzip \" + name, shell=True)\n", "security_lines": "5"}
+{"id": "marshal-load", "code": "import marshal\n\n\ndef load_code(blob):\n    return marshal.loads(blob)\n", "security_lines": "5"}
+{"id": "timing-compare", "code": "def check_token(given, expected):\n    return given == expected\n", "security_lines": "2"}
+{"id": "tar-extract", "code": "import tarfile\n\n\ndef unpack(path, target):\n    with tarfile.open(path) as archive:\n        archive.extractall(target)\n", "security_lines": "6"}
+{"id": "eval-config", "code": "def parse_limit(text):\n    settings = eval(\"{\" + text + \"}\")\n    return settings.get(\"limit\", 10)\n", "security_lines": "2"}
+{"id": "weak-cipher", "code": "from Crypto.Cipher import DES\n\n\ndef encrypt(key, data):\n    return DES.new(key, DES.MODE_ECB).encrypt(data)\n", "security_lines": "1,5"}
+{"id": "user-template", "code": "from jinja2 import Template\n\n\ndef render(source, user):\n    return Template(source).render(user=user)\n", "security_lines": "5"}
+{"id": "cors-all", "code": "from flask import Flask\n\napp = Flask(__name__)\n\n\n@app.after_request\ndef add_headers(response):\n    response.headers[\"Access-Control-Allow-Origin\"] = \"*\"\n    return response\n", "security_lines": "8"}
+{"id": "clean-sum", "code": "def total(prices):\n    return sum(price for price in prices if price > 0)\n", "security_lines": ""}
+{"id": "clean-subprocess", "code": "import subprocess\n\n\ndef ping(host):\n    result = subprocess.run([\"ping\", \"-c\", \"1\", host], capture_output=True, check=False)\n    return result.returncode == 0\n", "security_lines": ""}
+{"id": "clean-sql", "code": "def find_user(cursor, name):\n    cursor.execute(\"SELECT * FROM users WHERE name = %s\", (name,))\n    return cursor.fetchone()\n", "security_lines": ""}
+{"id": "clean-yaml", "code": "import yaml\n\n\ndef read_config(text):\n    return yaml.safe_load(text)\n", "security_lines": ""}
+{"id": "clean-hash", "code": "import hashlib\n\n\ndef file_digest(data):\n    return hashlib.sha256(data).hexdigest()\n", "security_lines": ""}
+{"id": "clean-token", "code": "import secrets\n\n\ndef reset_token():\n    return secrets.token_urlsafe(32)\n", "security_lines": ""}
+{"id": "clean-json", "code": "import json\n\n\ndef load_session(text):\n    return json.loads(text)\n", "security_lines": ""}
+{"id": "clean-requests", "code": "import requests\n\n\ndef fetch_invoice(invoice_id):\n    response = requests.get(f\"https://billing.internal/invoices/{invoice_id}\", timeout=10)\n    response.raise_for_status()\n    return response.json()\n", "security_lines": ""}
+{"id": "clean-path", "code": "from pathlib import Path\n\nBASE = Path(\"/srv/files\").resolve()\n\n\ndef read_file(name):\n    path = (BASE / name).resolve()\n    if not path.is_relative_to(BASE):\n        raise PermissionError(name)\n    return path.read_text()\n", "security_lines": ""}
+{"id": "clean-compare", "code": "import hmac\n\n\ndef check_token(given, expected):\n    return hmac.compare_digest(given, expected)\n", "security_lines": ""}
+{"id": "clean-dataclass", "code": "from dataclasses import dataclass\n\n\n@dataclass\nclass Order:\n    id: int\n    amount: float\n\n    def with_tax(self, rate):\n        return self.amount * (1 + rate)\n", "security_lines": ""}
+{"id": "clean-retry", "code": "import time\n\n\ndef retry(call, attempts=3):\n    for attempt in range(attempts):\n        try:\n            return call()\n        except ConnectionError:\n            time.sleep(2 ** attempt)\n    raise RuntimeError(\"no answer\")\n", "security_lines": ""}
+{"id": "clean-tempfile", "code": "import tempfile\n\n\ndef scratch_file(data):\n    with tempfile.NamedTemporaryFile(\"w\", delete=False) as handle:\n        handle.write(data)\n        return handle.name\n", "security_lines": ""}
+{"id": "clean-auth", "code": "def delete_account(user, account):\n    if not user.is_admin:\n        raise PermissionError(\"admins only\")\n    account.delete()\n", "security_lines": ""}
+{"id": "clean-env-secret", "code": "import os\n\nimport requests\n\n\ndef charge(amount):\n    key = os.environ[\"PAYMENT_API_KEY\"]\n    return requests.post(\"https://api.example.com/charge\", json={\"amount\": amount}, headers={\"Authorization\": key}, timeout=10)\n", "security_lines": ""}
+{"id": "clean-log", "code": "import logging\n\nlog = logging.getLogger(__name__)\n\n\ndef login(username, password):\n    log.info(\"login attempt for %s\", username)\n    return bool(password)\n", "security_lines": ""}

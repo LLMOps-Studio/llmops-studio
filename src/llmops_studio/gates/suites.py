@@ -125,6 +125,13 @@ class SuiteCompiler:
                 if threshold is not None:
                     thresholds[name] = threshold.min_ci_lower
                     self._edge(f"schema.{name}", "gate.rates")
+        if suite.review:
+            for name in ("security_recall", "finding_precision"):
+                threshold = getattr(checks, name)
+                if threshold is not None:
+                    thresholds[name] = threshold.min_ci_lower
+                    self._edge(f"candidate_findings.{name}", "gate.rates")
+                    self._edge(f"candidate_findings.{name}", "report.rates")
         if checks.match is not None:
             thresholds["match"] = checks.match.min_ci_lower
             self._edge("candidate_match.rate", "gate.rates")
@@ -189,14 +196,23 @@ class SuiteCompiler:
             "prompt_template",
             spec.prompt.model_dump(),
         )
+        # A review suite reviews each item with the review lab; its node keeps
+        # the id of the generate step, so the latency check reads it alike.
         self._node(
             f"{prefix}_generate",
-            "generate",
-            {"reruns": suite.reruns, "concurrency": suite.concurrency},
+            "code_review_set" if suite.review else "generate",
+            {"concurrency": suite.concurrency}
+            if suite.review
+            else {"reruns": suite.reruns, "concurrency": suite.concurrency},
         )
         self._edge("dataset.dataset", f"{prefix}_generate.dataset")
         self._edge(f"{prefix}_model.model", f"{prefix}_generate.model")
         self._edge(f"{prefix}_prompt.prompt", f"{prefix}_generate.prompt")
+        if suite.review:
+            self._node(f"{prefix}_findings", "findings_scorer", {})
+            self._edge(
+                f"{prefix}_generate.predictions", f"{prefix}_findings.predictions"
+            )
         if suite.scorer is not None:
             self._node(
                 f"{prefix}_match",

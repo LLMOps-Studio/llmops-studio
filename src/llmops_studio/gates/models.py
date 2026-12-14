@@ -44,6 +44,8 @@ class SuiteChecks(BaseModel):
         "enum_valid",
         "match",
         "determinism",
+        "security_recall",
+        "finding_precision",
     )
 
     json_valid: RateThreshold | None = None
@@ -51,6 +53,10 @@ class SuiteChecks(BaseModel):
     enum_valid: RateThreshold | None = None
     match: RateThreshold | None = None
     determinism: RateThreshold | None = None
+    # Review suites: expected security lines that a finding names, and
+    # security findings that name an expected line.
+    security_recall: RateThreshold | None = None
+    finding_precision: RateThreshold | None = None
     latency: LatencyThreshold | None = None
     vs_baseline: PairedSettings | None = None
 
@@ -70,6 +76,9 @@ class Suite(BaseModel):
     dataset: SuiteDataset
     scorer: ScorerConfig | None = None
     json_schema: dict[str, Any] | None = None
+    # True: the review lab reviews each item (dataset field "code") with
+    # the model and prompt of the version, instead of a generate step.
+    review: bool = False
     reruns: int = Field(default=1, ge=1, le=10)
     concurrency: int = Field(default=4, ge=1, le=64)
     checks: SuiteChecks
@@ -89,6 +98,25 @@ class Suite(BaseModel):
             raise ValueError("vs_baseline compares the match scores; set match")
         if checks.determinism is not None and self.reruns < 2:
             raise ValueError("the determinism check needs reruns of 2 or more")
+        review_checks = (checks.security_recall, checks.finding_precision)
+        if any(review_checks) and not self.review:
+            raise ValueError("security_recall and finding_precision need review: true")
+        if self.review and (
+            self.scorer is not None
+            or self.json_schema is not None
+            or checks.match is not None
+            or checks.determinism is not None
+            or checks.vs_baseline is not None
+        ):
+            raise ValueError(
+                "a review suite has no scorer, json_schema, match, determinism "
+                "or vs_baseline: its checks are security_recall, "
+                "finding_precision and latency"
+            )
+        if self.review and not self.dataset.expected_field:
+            raise ValueError(
+                "a review suite needs dataset.expected_field (the security lines)"
+            )
         return self
 
     @property
