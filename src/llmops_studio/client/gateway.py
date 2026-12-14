@@ -127,7 +127,7 @@ class GatewayChatClient:
             reader = ChatStreamReader(started)
             async for line in response.aiter_lines():
                 reader.feed(line)
-        return reader.reply(time.perf_counter() - started)
+        return reader.reply(model, time.perf_counter() - started)
 
     def _complete(self, response: httpx.Response, elapsed_s: float) -> ChatReply:
         """A complete JSON answer (a server that does not stream)."""

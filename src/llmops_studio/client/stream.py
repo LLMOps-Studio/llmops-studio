@@ -4,11 +4,15 @@ import json
 import time
 from typing import Any
 
+from .errors import StreamFailedError
 from .models import ChatReply
 
 
 class ChatStreamReader:
     """Collects the text, the tokens and the times of a streamed answer.
+
+    A stream that ends with ``finish_reason: "error"`` failed: the reply
+    raises StreamFailedError, so the answer does not count as an empty one.
 
     The gateway puts its own times in the usage chunk (``x_llmops``): the
     time with the provider and the time to the first token, both without
@@ -25,6 +29,7 @@ class ChatStreamReader:
         self._first_token_s: float | None = None
         self._usage: dict[str, Any] = {}
         self._timing: dict[str, Any] = {}
+        self._failed = False
 
     def feed(self, line: str) -> None:
         if not line.startswith(self.DATA_PREFIX):
@@ -34,6 +39,8 @@ class ChatStreamReader:
             return
         chunk = json.loads(data)
         for choice in chunk.get("choices") or []:
+            if choice.get("finish_reason") == "error":
+                self._failed = True
             content = (choice.get("delta") or {}).get("content")
             if content:
                 if self._first_token_s is None:
@@ -44,7 +51,9 @@ class ChatStreamReader:
         if isinstance(chunk.get("x_llmops"), dict):
             self._timing = chunk["x_llmops"]
 
-    def reply(self, elapsed_s: float) -> ChatReply:
+    def reply(self, model: str, elapsed_s: float) -> ChatReply:
+        if self._failed:
+            raise StreamFailedError(model)
         upstream = self._timing.get("upstream_s")
         first = self._timing.get("first_token_s")
         return ChatReply(

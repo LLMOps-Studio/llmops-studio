@@ -2,7 +2,9 @@ import asyncio
 import json
 
 import httpx
+import pytest
 
+from llmops_studio.client.errors import StreamFailedError
 from llmops_studio.client.gateway import GatewayChatClient
 from llmops_studio.client.models import ChatMessage
 
@@ -124,6 +126,15 @@ class TestStreamedChat:
         assert reply.ttft_s is not None
         assert 0 <= reply.ttft_s <= reply.latency_s
         assert reply.completion_tokens is None
+
+    def test_a_stream_that_ends_with_an_error_raises(self):
+        body = self.events(
+            {"choices": [{"delta": {"role": "assistant", "content": ""}}]},
+            {"choices": [{"delta": {}, "finish_reason": "error"}]},
+        )
+
+        with pytest.raises(StreamFailedError, match="model 'mock'"):
+            self.reply(body)
 
     def test_an_error_status_raises(self):
         def refuse(request: httpx.Request) -> httpx.Response:
