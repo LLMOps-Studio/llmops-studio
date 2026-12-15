@@ -67,6 +67,39 @@ class RecordPath:
         return value
 
 
+class RecordPaths:
+    """The paths that some records have a value for: the choices of the
+    mapping form."""
+
+    MAX_PATHS: ClassVar[int] = 200
+    MAX_DEPTH: ClassVar[int] = 4
+
+    @classmethod
+    def found(cls, records: list[TraceRecord]) -> list[str]:
+        paths: dict[str, None] = {}
+        for record in records:
+            for path in RecordPath.NAMED:
+                if RecordPath.value(record, path) not in (None, ""):
+                    paths.setdefault(path)
+            cls.collect(record.metadata, "metadata", paths, 1)
+            cls.collect(record.source, "source", paths, 1)
+        return list(paths)[: cls.MAX_PATHS]
+
+    @classmethod
+    def collect(
+        cls, value: Any, prefix: str, paths: dict[str, None], depth: int
+    ) -> None:
+        """Paths of the leaves (and lists) under ``prefix``, to MAX_DEPTH."""
+        if not isinstance(value, dict):
+            return
+        for key, item in value.items():
+            path = f"{prefix}.{key}"
+            if isinstance(item, dict) and depth < cls.MAX_DEPTH:
+                cls.collect(item, path, paths, depth + 1)
+            elif item not in (None, ""):
+                paths.setdefault(path)
+
+
 class TraceMapper:
     def __init__(self, mapping: FieldMapping) -> None:
         for path in mapping.fields.values():

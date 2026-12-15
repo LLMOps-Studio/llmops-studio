@@ -24,6 +24,7 @@ from llmops_studio.gates import (
     InputResolver,
     SuiteStore,
 )
+from llmops_studio.imports.service import TraceImportService
 from llmops_studio.nodes import StudioCatalog
 from llmops_studio.observability import ObservabilityService
 from llmops_studio.projects import ProjectService
@@ -97,6 +98,9 @@ class StudioServices:
         )
         self.agent_datasets = AgentDatasetService(
             self.database, self.policy, self.assets, self.gate_settings, self.suites
+        )
+        self.imports = TraceImportService(
+            self.database, self.policy, self.assets, self.storage
         )
         self.observability = ObservabilityService(self.chat_client, self.store)
         self.fleet = FleetService(self.database, self.policy, self.gates)

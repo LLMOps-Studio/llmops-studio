@@ -20,6 +20,8 @@ class MediaType(StrEnum):
     JSONL = "jsonl"
     PDF = "pdf"
     TXT = "txt"
+    # A trace file of an import (a JSON list or object).
+    JSON = "json"
 
 
 class CheckedFile(BaseModel):
