@@ -1,0 +1,37 @@
+# Sample data of the demo: one team, two users, two agents.
+# refund-bot v1 has a weak prompt (it fails the chat gate on llama3.2:3b);
+# v2 states the policy in steps (it passes). The gates run in the demo,
+# not here.
+team: {slug: support, name: Customer Support}
+users:
+  - {username: lena, display_name: Lena (lead), role: lead}
+  - {username: vic, display_name: Vic (viewer), role: viewer}
+agents:
+  - slug: refund-bot
+    type: chat
+    description: Answers refund questions under the 14-day / 500-call policy.
+    on_call: "#support-oncall"
+    versions:
+      - model: llama3.2:3b
+        prompt:
+          name: refund-answer
+          version: "1"
+          system: "You are a helpful support agent. Answer the customer's question with yes or no."
+          template: "{question}"
+      - model: llama3.2:3b
+        prompt:
+          name: refund-answer
+          version: "2"
+          system: >-
+            You check refund requests against a policy.
+            Step 1: compare the cancel day with 14.
+            Step 2: compare the API calls with 500.
+            The customer gets a full refund only when the day is at most 14
+            and the calls are at most 500; any smaller number also passes.
+            Reply with one word: yes or no.
+          template: "{question}"
+  - slug: ticket-triage
+    type: extraction
+    description: Reads a support ticket and returns its fields as JSON.
+    on_call: "#support-oncall"
+    versions: []

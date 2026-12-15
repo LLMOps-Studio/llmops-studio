@@ -241,10 +241,17 @@ All paths start with `/api/v1`. `{agent}` is `/teams/{team}/agents/{agent}` and 
 | `GET /fleet` | `agent.read` | Production and candidate versions with their latest gate. |
 | `GET /suites`, `GET /suites/{name}` | signed in | Suite names, a parsed suite with its hash. |
 | `GET /system/status`, `GET /models` | signed in | Gateway, executor and run queue; models of the gateway. |
+| `GET /datasets`, `GET /datasets/sample?path=` | signed in | Dataset files with item count, sha256 and the suites that read them; the first rows of one file. |
+| `GET /prompts` | `version.read` | The prompts of the agent versions, with their variables and the versions that use them. |
+| `GET /observability` | signed in | Latency p50/p95/p99, TTFT, tokens and rejections per key and model, from the gateway metrics. |
 | `POST /runs`, `GET /runs`, `GET /runs/{id}` | `run.create` / `run.read` | Workflow runs. |
 | `GET /runs/{id}/events` | `run.read` | Server-sent events of a run. |
 | `GET /nodes`, `POST /workflows/validate` | signed in | Node catalog, workflow check. |
 | `GET /health`, `GET /metrics` (no prefix) | | Liveness, Prometheus metrics. |
+
+Swagger UI is at `/docs`. Click **Authorize** and paste an API key: a bearer key needs no CSRF token.
+
+`python -m llmops_studio.demo` loads sample data through the API: team `support`, a lead (`lena`), a viewer (`vic`), `refund-bot` with a weak v1 and a good v2 prompt, and `ticket-triage`. It needs `STUDIO_ADMIN_USERNAME` and `STUDIO_ADMIN_PASSWORD`; `STUDIO_DEMO_PASSWORD` sets the password of the demo users. It can run again and does not add items twice. In the platform, `make demo` runs it.
 
 `python -m llmops_studio.openapi openapi.json` writes the OpenAPI document without a server. studio-ui generates its typed client from this file.
 

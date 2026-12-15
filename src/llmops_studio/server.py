@@ -6,12 +6,15 @@ instance that uvicorn serves.
 """
 
 import asyncio
+import functools
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from llmops_common.observability.instrumentation import instrument_app
 
@@ -24,6 +27,7 @@ from llmops_studio.routes import (
     AdminRoutes,
     AgentRoutes,
     AuthRoutes,
+    CatalogRoutes,
     FleetRoutes,
     GateRoutes,
     NodeRoutes,
@@ -82,11 +86,38 @@ class StudioApp(StudioServices):
             AgentRoutes(self.registry, self.authenticator),
             GateRoutes(self.gates, self.authenticator),
             FleetRoutes(self.fleet, self.authenticator),
+            CatalogRoutes(
+                self.datasets, self.prompts, self.observability, self.authenticator
+            ),
             NodeRoutes(self.catalog, self.authenticator),
             RunRoutes(self.runs, self.stream, self.authenticator, self.policy),
         ):
             app.include_router(routes.router)
+        app.openapi = functools.partial(self._openapi_schema, app)
         return app
+
+    @staticmethod
+    def _openapi_schema(app: FastAPI) -> dict[str, Any]:
+        """The OpenAPI document with a bearer scheme, so Swagger UI has an
+        Authorize button. A bearer API key needs no CSRF token; a session
+        cookie still works without it."""
+        if app.openapi_schema is None:
+            schema = get_openapi(
+                title=app.title,
+                version=app.version,
+                description=app.description,
+                routes=app.routes,
+            )
+            schema.setdefault("components", {}).setdefault("securitySchemes", {})[
+                "apiKey"
+            ] = {
+                "type": "http",
+                "scheme": "bearer",
+                "description": "An API key from the Access page.",
+            }
+            schema["security"] = [{"apiKey": []}, {}]
+            app.openapi_schema = schema
+        return app.openapi_schema
 
     @asynccontextmanager
     async def _lifespan(self, _: FastAPI) -> AsyncIterator[None]:

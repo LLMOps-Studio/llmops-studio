@@ -3,6 +3,7 @@ import asyncio
 import httpx
 
 from llmops_studio.client.gateway import GatewayChatClient
+from llmops_studio.client.models import ChatMessage
 
 
 class TestGatewayClient:
@@ -37,3 +38,34 @@ class TestGatewayClient:
 
         health = asyncio.run(self.client(answer).health())
         assert health["egress_mode"] == "local-only"
+
+
+class TestUpstreamLatency:
+    """The latency is the model's time, not the gateway queue."""
+
+    @staticmethod
+    def reply_latency(headers: dict[str, str]) -> float:
+        transport = httpx.MockTransport(UpstreamAnswer(headers))
+        client = GatewayChatClient("http://gateway:8080", transport=transport)
+        message = ChatMessage(role="user", content="hi")
+        reply = asyncio.run(client.chat("mock", [message], 0.0, 8))
+        return reply.latency_s
+
+    def test_latency_is_the_upstream_seconds_header(self):
+        assert self.reply_latency({"X-Upstream-Seconds": "0.2500"}) == 0.25
+
+    def test_latency_without_header_is_the_call_time(self):
+        latency = self.reply_latency({})
+
+        assert 0 <= latency < 5
+
+
+class UpstreamAnswer:
+    """A gateway answer with the given headers."""
+
+    def __init__(self, headers: dict[str, str]) -> None:
+        self.headers = headers
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        body = {"choices": [{"message": {"content": "yes"}}], "usage": {}}
+        return httpx.Response(200, json=body, headers=self.headers)
