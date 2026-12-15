@@ -22,7 +22,6 @@ dependencies = [
   "argon2-cffi>=23.1",
   "celery>=5.4",
   "redis>=5.0",
-  "mlflow>=2.15,<3",
   "llmops-common",
 ]
 
@@ -30,27 +29,6 @@ dependencies = [
 llmops = "llmops_studio.cli.main:Cli.entry"
 
 [project.optional-dependencies]
-# The routes of the old engine (/run-dag, /projects, /dashboard) import
-# every lab. They move to the new engine in phase C; until then, the full
-# app needs this extra. The labs and llmops-common are not on PyPI:
-# install them from their checkouts first (see CI and the platform image).
-labs = [
-  "promptops-lab",
-  "memory-lab",
-  "rag-benchmark-lab",
-  "review-lab",
-  "schema-lab",
-  # Pulled in transitively via promptops-lab's deepeval dependency. Every
-  # other lab pins langchain-core<0.4, which forces this repo's combined
-  # install to resolve an older deepeval whose gemini_model.py
-  # unconditionally imports google.genai without declaring it as a
-  # dependency -- a real bug in that deepeval version's own packaging,
-  # only surfaced once all sibling labs are installed together.
-  "google-genai",
-  # Same transitive deepeval: its pytest plugin calls
-  # sentry_sdk.init(profiles_sample_rate=...), which sentry-sdk 3 rejects.
-  "sentry-sdk<3",
-]
 dev = [
   "pytest",
   "fakeredis>=2.23",

@@ -164,10 +164,9 @@ class TestGate:
 
 
 class TestCatalog:
-    def test_eleven_p0_nodes_with_valid_schemas(self):
+    def test_release_and_lab_nodes_with_valid_schemas(self):
         described = StudioCatalog.build().describe()
 
-        assert len(described) == 11
         assert {node["type"] for node in described} == {
             "dataset_loader",
             "model_ref",
@@ -180,6 +179,11 @@ class TestCatalog:
             "compare_paired",
             "gate",
             "report",
+            "code_review",
+            "schema_extract",
+            "memory_chat",
+            "prompt_evaluate",
+            "rag_benchmark",
         }
         for node in described:
             assert node["config_schema"]["type"] == "object"

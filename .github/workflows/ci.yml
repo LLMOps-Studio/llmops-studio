@@ -14,13 +14,7 @@ permissions:
   contents: read
 
 env:
-  # Yeni lab bir org altına taşınırsa (ör. llmops-labs) bu satırları güncelle.
   LLMOPS_COMMON_REPO: LLMOps-Studio/llmops-common
-  PROMPTOPS_LAB_REPO: LLMOps-Studio/promptops-lab
-  MEMORY_LAB_REPO: LLMOps-Studio/memory-lab
-  RAG_BENCHMARK_LAB_REPO: LLMOps-Studio/rag-benchmark-lab
-  REVIEW_LAB_REPO: LLMOps-Studio/review-lab
-  SCHEMA_LAB_REPO: LLMOps-Studio/schema-lab
   GATEWAY_REPO: LLMOps-Studio/llmops-gateway
 
 jobs:
@@ -41,36 +35,6 @@ jobs:
           repository: ${{ env.LLMOPS_COMMON_REPO }}
           path: llmops-common-src
 
-      - name: Checkout promptops-lab
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ env.PROMPTOPS_LAB_REPO }}
-          path: promptops-lab-src
-
-      - name: Checkout memory-lab
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ env.MEMORY_LAB_REPO }}
-          path: memory-lab-src
-
-      - name: Checkout rag-benchmark-lab
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ env.RAG_BENCHMARK_LAB_REPO }}
-          path: rag-benchmark-lab-src
-
-      - name: Checkout review-lab
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ env.REVIEW_LAB_REPO }}
-          path: review-lab-src
-
-      - name: Checkout schema-lab
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ env.SCHEMA_LAB_REPO }}
-          path: schema-lab-src
-
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
@@ -81,19 +45,8 @@ jobs:
       - name: Install llmops-common (editable)
         run: pip install -e ./llmops-common-src
 
-      # llmops-studio's pyproject.toml bare-lists every lab as a direct
-      # dependency (no VCS specifier), so each must be installed editable
-      # from a real checkout first -- same reason llmops-common needs it.
-      - name: Install lab dependencies (editable)
-        run: |
-          pip install -e ./promptops-lab-src
-          pip install -e ./memory-lab-src
-          pip install -e ./rag-benchmark-lab-src
-          pip install -e ./review-lab-src
-          pip install -e ./schema-lab-src
-
       - name: Install llmops-studio + dev dependencies
-        run: pip install -e ".[dev,labs]"
+        run: pip install -e ".[dev]"
 
       - name: Lint (ruff)
         run: ruff check src/ tests/
@@ -104,10 +57,7 @@ jobs:
       - name: Type check (mypy, informational)
         run: mypy src/ || true
 
-      # Her yeni lab'da testler llmops_common bağımlılıklarını (client/logger/
-      # evaluator) mock'lamalı — bu CI hiçbir zaman canlı Ollama/Chroma/MLflow'a
-      # bağlanmamalı. Golden/regresyon testleri (PromptOps Lab gibi) için de
-      # cache'lenmiş response fixture'ları kullan, gerçek LLM çağrısı yapma.
+      # Tests use fakes for models, labs and Valkey: no network, no cost.
       - name: Run unit tests
         run: pytest tests/ -v --tb=short
 

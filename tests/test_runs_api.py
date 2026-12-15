@@ -76,10 +76,12 @@ class TestNodes:
     def test_specs_have_ports_and_config_schema(self, client):
         body = client.get("/api/v1/nodes").json()
 
-        specs = {spec["type"]: spec for spec in body["specs"]}
+        specs = {spec["type"]: spec for spec in body}
         assert specs["upper"]["inputs"][0]["type"] == "dataset"
         assert "rows" in specs["source"]["config_schema"]["properties"]
-        assert body["nodes"] == []  # no old engine in this app
+
+    def test_specs_need_sign_in(self, client):
+        assert TestClient(client.app).get("/api/v1/nodes").status_code == 401
 
     def test_validate_reports_issues_with_location(self, client):
         workflow = {

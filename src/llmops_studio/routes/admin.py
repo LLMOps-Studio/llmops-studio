@@ -26,6 +26,9 @@ class AdminRoutes:
         self._policy = policy
         self.router = APIRouter(prefix="/api/v1", tags=["admin"])
         self.router.add_api_route(
+            "/users", self.list_users, methods=["GET"], response_model=list[UserRecord]
+        )
+        self.router.add_api_route(
             "/users",
             self.create_user,
             methods=["POST"],
@@ -35,6 +38,10 @@ class AdminRoutes:
         self.router.add_api_route(
             "/audit", self.list_audit, methods=["GET"], response_model=list[AuditEntry]
         )
+
+    async def list_users(self, request: Request) -> list[UserRecord]:
+        self._policy.require(await self._auth.principal(request), "user.manage")
+        return await self._service.list_users()
 
     async def create_user(self, body: UserCreate, request: Request) -> UserRecord:
         principal = await self._auth.principal(request)

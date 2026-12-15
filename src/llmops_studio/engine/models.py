@@ -24,6 +24,7 @@ class PortType(str, Enum):
     COMPARISON = "comparison"
     VERDICT = "verdict"
     REPORT = "report"
+    LAB_RESULT = "lab_result"
 
 
 class Port(BaseModel):
@@ -54,6 +55,13 @@ class NodeSpec(BaseModel):
 
     def output(self, name: str) -> Port | None:
         return next((port for port in self.outputs if port.name == name), None)
+
+
+class NodeDescription(NodeSpec):
+    """A node type as ``GET /api/v1/nodes`` gives it: the spec and the JSON
+    Schema of its config, for the palette and the config form."""
+
+    config_schema: dict[str, Any]
 
 
 class WorkflowNode(BaseModel):
@@ -90,6 +98,11 @@ class ValidationIssue(BaseModel):
     message: str
     node: str | None = None
     port: str | None = None
+
+
+class ValidationResult(BaseModel):
+    valid: bool
+    issues: list[ValidationIssue]
 
 
 class NodeRunStatus(str, Enum):

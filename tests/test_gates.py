@@ -15,6 +15,37 @@ def gates(tmp_path):
         yield setup
 
 
+class TestGateSummary:
+    def test_finished_gate_keeps_its_figures(self, gates):
+        result = gates.gate(gates.version("good"))
+        summary = result["summary"]
+
+        rates = {rate["name"]: rate for rate in summary["rates"]}
+        assert {"json_valid", "match"} <= set(rates)
+        match = rates["match"]
+        assert match["k"] == match["n"] > 0
+        assert match["lower"] <= match["proportion"] <= match["upper"]
+        assert summary["latency"]["p50"] <= summary["latency"]["p95"]
+        assert {check["verdict"] for check in summary["checks"]} == {"PASS"}
+
+    def test_baseline_branch_is_not_counted_as_the_candidate(self, gates):
+        good = gates.version("good")
+        gates.gate(good)
+        gates.promote(good)
+        summary = gates.gate(gates.version("bad"))["summary"]
+
+        names = [rate["name"] for rate in summary["rates"]]
+        assert names.count("match") == 1
+        checks = {check["name"]: check["verdict"] for check in summary["checks"]}
+        assert checks["match"] == "FAIL"
+        assert checks["vs_baseline:match"] == "FAIL"
+
+    def test_gate_that_stopped_has_no_summary(self, gates):
+        result = gates.gate(gates.version("down"))
+        assert result["verdict"] == "ERROR"
+        assert result["summary"] is None
+
+
 class TestGateRuns:
     def test_good_version_passes_and_can_go_to_production(self, gates):
         number = gates.version("good")

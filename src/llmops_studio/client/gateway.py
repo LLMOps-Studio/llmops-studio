@@ -2,6 +2,7 @@
 
 import os
 import time
+from typing import Any
 
 import httpx
 from llmops_common.client.auth import GatewayAuth
@@ -37,6 +38,25 @@ class GatewayChatClient:
             "OLLAMA_HOST", "http://localhost:8080"
         )
         return cls(base_url)
+
+    async def health(self) -> dict[str, Any] | None:
+        """The gateway's /health body, or None when it does not answer."""
+        try:
+            response = await self._client.get("/health", timeout=3.0)
+            response.raise_for_status()
+            return response.json()
+        except (httpx.HTTPError, ValueError):
+            return None
+
+    async def models(self) -> list[str] | None:
+        """Model names that the gateway serves, or None when it does not
+        answer. The OpenAI-compatible list includes the aliases."""
+        try:
+            response = await self._client.get("/v1/models", timeout=5.0)
+            response.raise_for_status()
+            return sorted(item["id"] for item in response.json().get("data", []))
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return None
 
     async def chat(
         self,

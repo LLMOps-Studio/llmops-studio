@@ -48,6 +48,11 @@ class AuthService:
 
     # ------------------------------------------------------------- users
 
+    async def list_users(self) -> list[UserRecord]:
+        async with self._database.session() as session:
+            rows = await session.scalars(select(UserRow).order_by(UserRow.username))
+            return [self._user_record(row) for row in rows]
+
     async def create_user(self, user: UserCreate, actor_id: int | None) -> UserRecord:
         async with self._database.session() as session, session.begin():
             row = UserRow(
