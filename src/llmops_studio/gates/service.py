@@ -225,9 +225,11 @@ class GateService(RunFinisher):
                 "their numbers are not comparable."
             )
         resolved = [
-            {"resolved": record.resolved.model_dump(mode="json")}
-            if record.resolved
-            else {}
+            (
+                {"resolved": record.resolved.model_dump(mode="json")}
+                if record.resolved
+                else {}
+            )
             for record in records
         ]
         return GateComparison(
@@ -399,7 +401,7 @@ class GateService(RunFinisher):
             created_by=creator.username if creator else None,
             created_at=row.created_at,
             summary=GateSummary.model_validate(row.summary) if row.summary else None,
-            resolved=ResolvedInputs.model_validate(row.resolved)
-            if row.resolved
-            else None,
+            resolved=(
+                ResolvedInputs.model_validate(row.resolved) if row.resolved else None
+            ),
         )

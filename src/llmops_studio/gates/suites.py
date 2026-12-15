@@ -201,9 +201,11 @@ class SuiteCompiler:
         self._node(
             f"{prefix}_generate",
             "code_review_set" if suite.review else "generate",
-            {"concurrency": suite.concurrency}
-            if suite.review
-            else {"reruns": suite.reruns, "concurrency": suite.concurrency},
+            (
+                {"concurrency": suite.concurrency}
+                if suite.review
+                else {"reruns": suite.reruns, "concurrency": suite.concurrency}
+            ),
         )
         self._edge("dataset.dataset", f"{prefix}_generate.dataset")
         self._edge(f"{prefix}_model.model", f"{prefix}_generate.model")
