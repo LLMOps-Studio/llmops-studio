@@ -8,6 +8,8 @@ from gate_setup import AGENT, GateStudio
 from node_fakes import TicketDataset
 from sqlalchemy import update
 
+from llmops_studio.agents import TeamCreate
+from llmops_studio.auth import Principal
 from llmops_studio.config.settings import StudioConfig
 from llmops_studio.db import Migrator
 from llmops_studio.db.tables import RunRow
@@ -113,7 +115,12 @@ class TestCelery:
             listener = api.broker
             subscription = listener.subscribe("x")  # starts the listener
             await asyncio.sleep(0.1)
-            accepted = await api.runs.start(RunRequest(workflow=LOADER_ONLY))
+            system = Principal.system()
+            await api.registry.create_team(system, TeamCreate(slug="t", name="T"))
+            project_id = await api.runs.project_id(system, "t", "run.create")
+            accepted = await api.runs.start(
+                RunRequest(workflow=LOADER_ONLY), project_id
+            )
             subscription.close()
             subscription = listener.subscribe(accepted.run_id)
 
@@ -139,7 +146,9 @@ class TestRecovery:
         with GateStudio.open(tmp_path) as gates:
             number = gates.version("good")
             run_id = gates.admin.portal.call(
-                gates.studio.runs.prepare, RunRequest(workflow=LOADER_ONLY)
+                gates.studio.runs.prepare,
+                RunRequest(workflow=LOADER_ONLY),
+                gates.project_id(),
             )
             closed = gates.admin.portal.call(gates.studio.runner.recover, "stopped")
             record = gates.admin.get(f"/api/v1/runs/{run_id}").json()
@@ -200,7 +209,9 @@ class TestReaper:
 
     def prepare(self, gates) -> str:
         return gates.admin.portal.call(
-            gates.studio.runs.prepare, RunRequest(workflow=LOADER_ONLY)
+            gates.studio.runs.prepare,
+            RunRequest(workflow=LOADER_ONLY),
+            gates.project_id(),
         )
 
     def test_only_runs_of_lost_workers_are_closed(self, tmp_path):

@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from node_fakes import FakeChatClient, TicketDataset
 from studio_client import StudioTestClient
 
+from llmops_studio.auth import Principal
 from llmops_studio.nodes import StudioCatalog
 
 PASSWORD = "a-long-password-1"
@@ -50,6 +51,7 @@ class GateStudio:
             uploads_dir=str(uploads),
         ) as (admin, studio):
             admin.post("/api/v1/teams", json={"slug": "support", "name": "Support"})
+            StudioTestClient.join(admin, "support")
             admin.post(
                 "/api/v1/teams/support/agents",
                 json={"slug": "triage", "type": "extraction"},
@@ -74,6 +76,12 @@ class GateStudio:
         StudioTestClient.sign_in(user, username, PASSWORD)
         self.users[username] = user
         return user
+
+    def project_id(self, slug: str = "support") -> int:
+        """The id of a project, for calls to the run service."""
+        return self.admin.portal.call(
+            self.studio.runs.project_id, Principal.system(), slug, "run.create"
+        )
 
     def version(self, model: str) -> int:
         spec = {

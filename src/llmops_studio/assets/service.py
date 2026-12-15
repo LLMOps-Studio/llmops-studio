@@ -15,12 +15,11 @@ from llmops_studio.db.tables import (
     AssetRow,
     AssetVersionRow,
     ProjectRow,
-    TeamRow,
     UserRow,
 )
 from llmops_studio.errors import ConflictError, InvalidInputError, NotFoundError
 from llmops_studio.gates import SuiteStore
-from llmops_studio.projects import ProjectDirectory
+from llmops_studio.projects import ProjectScope
 
 from .checks import UploadRules
 from .models import (
@@ -59,15 +58,25 @@ class AssetService:
         rules: UploadRules | None = None,
     ) -> None:
         self._database = database
-        self._policy = policy
+        self._scope = ProjectScope(policy)
         self._storage = storage
         self._suites = suites
         self._rules = rules or UploadRules()
 
-    async def all(self, kind: AssetKind | None = None) -> list[AssetRecord]:
+    async def all(
+        self,
+        principal: Principal,
+        kind: AssetKind | None = None,
+        project: str | None = None,
+    ) -> list[AssetRecord]:
+        """The assets of ``project``; None or ``*``: of every project that
+        the user sees."""
         async with self._database.session() as session:
-            query = select(AssetRow, ProjectRow.slug).join(
-                ProjectRow, ProjectRow.id == AssetRow.project_id
+            ids = await self._scope.ids(session, principal, project)
+            query = (
+                select(AssetRow, ProjectRow.slug)
+                .join(ProjectRow, ProjectRow.id == AssetRow.project_id)
+                .where(AssetRow.project_id.in_(ids))
             )
             if kind is not None:
                 query = query.where(AssetRow.kind == kind.value)
@@ -77,9 +86,9 @@ class AssetService:
                 for asset, project in rows.tuples()
             ]
 
-    async def get(self, asset_id: int) -> AssetDetail:
+    async def get(self, principal: Principal, asset_id: int) -> AssetDetail:
         async with self._database.session() as session:
-            asset, project = await self._find(session, asset_id)
+            asset, project = await self._open(session, principal, asset_id)
             record = await self._record(session, asset, project)
             versions = await session.scalars(
                 select(AssetVersionRow)
@@ -102,11 +111,13 @@ class AssetService:
         filename: str,
         content: bytes,
         suite: str | None = None,
+        project_slug: str | None = None,
     ) -> AssetDetail:
-        self._policy.require(principal, "asset.write")
         checked = self._rules.check(kind, filename, content, self._required(suite))
         async with self._database.session() as session, session.begin():
-            project = await ProjectDirectory.personal(session)
+            project = await self._scope.require(
+                session, principal, project_slug, "asset.write"
+            )
             asset = AssetRow(
                 project_id=project.id,
                 kind=kind.value,
@@ -129,7 +140,7 @@ class AssetService:
                 detail={"sha256": self._storage.sha256(checked.content)},
             )
             asset_id = asset.id
-        return await self.get(asset_id)
+        return await self.get(principal, asset_id)
 
     async def add_file(
         self,
@@ -140,9 +151,8 @@ class AssetService:
         note: str = "",
         suite: str | None = None,
     ) -> AssetVersionCreated:
-        self._policy.require(principal, "asset.write")
         async with self._database.session() as session:
-            asset, _ = await self._find(session, asset_id)
+            asset, _ = await self._open(session, principal, asset_id, write=True)
             kind = AssetKind(asset.kind)
         checked = self._rules.check(kind, filename, content, self._required(suite))
         return await self._new_version(principal, asset_id, checked, note)
@@ -151,9 +161,8 @@ class AssetService:
         self, principal: Principal, asset_id: int, body: RowsVersion
     ) -> AssetVersionCreated:
         """A new dataset version from edited rows."""
-        self._policy.require(principal, "asset.write")
         async with self._database.session() as session:
-            asset, _ = await self._find(session, asset_id)
+            asset, _ = await self._open(session, principal, asset_id, write=True)
             if asset.kind != AssetKind.DATASET.value:
                 raise InvalidInputError("only a dataset has rows")
         checked = self._rules.check_rows(body.rows, self._required(body.suite))
@@ -166,9 +175,8 @@ class AssetService:
 
         The new rows need the fields that every row of the latest version has.
         """
-        self._policy.require(principal, "asset.write")
         async with self._database.session() as session:
-            asset, _ = await self._find(session, asset_id)
+            asset, _ = await self._open(session, principal, asset_id, write=True)
             if asset.kind != AssetKind.DATASET.value:
                 raise InvalidInputError("only a dataset has rows")
             latest = await session.scalar(
@@ -186,9 +194,10 @@ class AssetService:
         return await self._new_version(principal, asset_id, checked, body.note)
 
     async def rows(
-        self, asset_id: int, number: int, offset: int, limit: int
+        self, principal: Principal, asset_id: int, number: int, offset: int, limit: int
     ) -> AssetRows:
         async with self._database.session() as session:
+            await self._open(session, principal, asset_id)
             version = await self._find_version(session, asset_id, number)
         if version.media_type != MediaType.JSONL.value:
             raise InvalidInputError("only a dataset has rows")
@@ -201,10 +210,12 @@ class AssetService:
             rows=rows[offset : offset + limit],
         )
 
-    async def file(self, asset_id: int, number: int) -> tuple[bytes, str, str]:
+    async def file(
+        self, principal: Principal, asset_id: int, number: int
+    ) -> tuple[bytes, str, str]:
         """The bytes, the HTTP media type and a file name of one version."""
         async with self._database.session() as session:
-            asset, _ = await self._find(session, asset_id)
+            asset, _ = await self._open(session, principal, asset_id)
             version = await self._find_version(session, asset_id, number)
         media_type = MediaType(version.media_type)
         content = self._storage.read(version.sha256, media_type)
@@ -213,13 +224,6 @@ class AssetService:
             self.HTTP_TYPES[media_type],
             f"{asset.name}-v{number}.{media_type.value}",
         )
-
-    async def version_by_id(self, version_id: int) -> AssetVersionRow:
-        async with self._database.session() as session:
-            version = await session.get(AssetVersionRow, version_id)
-            if version is None:
-                raise NotFoundError(f"asset version {version_id} does not exist")
-            return version
 
     async def _new_version(
         self, principal: Principal, asset_id: int, checked: CheckedFile, note: str
@@ -332,18 +336,42 @@ class AssetService:
 
     @staticmethod
     async def _used_by(session: AsyncSession) -> dict[int, list[str]]:
-        """Asset version id -> "team/agent" of the agents whose gates use it."""
+        """Asset version id -> "project/agent" of the agents whose gates use
+        it. A dataset is used only by agents of its own project."""
         rows = await session.execute(
-            select(TeamRow.slug, AgentRow.slug, AgentRow.gate_settings)
-            .join(AgentRow, AgentRow.team_id == TeamRow.id)
+            select(ProjectRow.slug, AgentRow.slug, AgentRow.gate_settings)
+            .join(AgentRow, AgentRow.project_id == ProjectRow.id)
             .where(AgentRow.gate_settings.is_not(None))
         )
         used: dict[int, list[str]] = {}
-        for team, agent, settings in rows.tuples():
+        for project, agent, settings in rows.tuples():
             version_id = (settings or {}).get("dataset_version_id")
             if version_id is not None:
-                used.setdefault(version_id, []).append(f"{team}/{agent}")
+                used.setdefault(version_id, []).append(f"{project}/{agent}")
         return used
+
+    async def _open(
+        self,
+        session: AsyncSession,
+        principal: Principal,
+        asset_id: int,
+        write: bool = False,
+    ) -> tuple[AssetRow, str]:
+        """The asset and its project slug; 404 when the user does not see
+        its project."""
+        asset, slug = await self._find(session, asset_id)
+        project = await session.get(ProjectRow, asset.project_id)
+        try:
+            await self._scope.check(
+                session,
+                principal,
+                project,
+                "asset.write" if write else "asset.read",
+                write,
+            )
+        except NotFoundError:
+            raise NotFoundError(f"asset {asset_id} does not exist") from None
+        return asset, slug
 
     @staticmethod
     async def _find(session: AsyncSession, asset_id: int) -> tuple[AssetRow, str]:

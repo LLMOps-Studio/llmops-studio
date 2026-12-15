@@ -26,7 +26,9 @@ class DatasetSample(BaseModel):
 
 
 class PromptEntry(BaseModel):
-    team: str
+    project: str
+    # The team of the project; None for a personal project.
+    team: str | None
     name: str
     version: str
     system: str

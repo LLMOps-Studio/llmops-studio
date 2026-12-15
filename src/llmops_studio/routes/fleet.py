@@ -15,7 +15,10 @@ class FleetRoutes:
             "/fleet", self.fleet, methods=["GET"], response_model=list[FleetEntry]
         )
 
-    async def fleet(self, request: Request) -> list[FleetEntry]:
+    async def fleet(
+        self, request: Request, project: str | None = None
+    ) -> list[FleetEntry]:
         """Production and candidate versions of the agents the user can read,
-        each with its latest gate run and its figures."""
-        return await self._service.fleet(await self._auth.principal(request))
+        each with its latest gate run and its figures. ``?project=`` shows
+        one project; without it (or ``*``), every project."""
+        return await self._service.fleet(await self._auth.principal(request), project)

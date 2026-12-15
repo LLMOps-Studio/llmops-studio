@@ -46,22 +46,30 @@ class PromptRoutes:
                 status_code=status,
             )
 
-    async def list_prompts(self, request: Request) -> list[PromptRecord]:
-        """The saved prompts with their newest version."""
-        await self._auth.principal(request)
-        return await self._store.all()
+    async def list_prompts(
+        self, request: Request, project: str | None = None
+    ) -> list[PromptRecord]:
+        """The saved prompts of ``?project=`` (without it, of every project)
+        with their newest version."""
+        return await self._store.all(await self._auth.principal(request), project)
 
-    async def create(self, body: PromptCreate, request: Request) -> PromptDetail:
-        """A new prompt with its first version."""
-        return await self._store.create(await self._auth.principal(request), body)
+    async def create(
+        self, body: PromptCreate, request: Request, project: str | None = None
+    ) -> PromptDetail:
+        """A new prompt with its first version, in ``?project=`` (default:
+        the user's personal project)."""
+        return await self._store.create(
+            await self._auth.principal(request), body, project
+        )
 
-    async def in_use(self, request: Request) -> list[PromptEntry]:
+    async def in_use(
+        self, request: Request, project: str | None = None
+    ) -> list[PromptEntry]:
         """The prompts in the specs of the agent versions the user can read."""
-        return await self._in_use.all(await self._auth.principal(request))
+        return await self._in_use.all(await self._auth.principal(request), project)
 
     async def get_prompt(self, prompt_id: int, request: Request) -> PromptDetail:
-        await self._auth.principal(request)
-        return await self._store.get(prompt_id)
+        return await self._store.get(await self._auth.principal(request), prompt_id)
 
     async def diff(
         self,
@@ -71,8 +79,9 @@ class PromptRoutes:
         head: int = Query(ge=1),
     ) -> PromptDiff:
         """Line diff of the system text and the template of two versions."""
-        await self._auth.principal(request)
-        return await self._store.diff(prompt_id, base, head)
+        return await self._store.diff(
+            await self._auth.principal(request), prompt_id, base, head
+        )
 
     async def add_version(
         self, prompt_id: int, body: PromptText, request: Request

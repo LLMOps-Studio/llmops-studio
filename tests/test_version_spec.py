@@ -51,11 +51,15 @@ class TestSpecHash:
 
 class TestSpecReferences:
     def test_saved_prompt_and_corpus_are_kept(self, gates):
+        support = {"project": "support"}
         prompt = gates.admin.post(
-            "/api/v1/prompts", json={"name": "triage", "template": "Ticket: {text}"}
+            "/api/v1/prompts",
+            params=support,
+            json={"name": "triage", "template": "Ticket: {text}"},
         ).json()
         corpus = gates.admin.post(
             "/api/v1/assets",
+            params=support,
             data={"kind": "corpus", "name": "docs"},
             files={"file": ("doc.txt", b"Refunds within 14 days.")},
         ).json()
@@ -217,7 +221,7 @@ class TestGateComparison:
             == 404
         )
 
-    def test_viewer_of_another_team_cannot_compare(self, gates):
+    def test_user_of_another_team_does_not_see_the_gates(self, gates):
         a = gates.gate(gates.version("good"))
         gates.admin.post(
             "/api/v1/users", json={"username": "other", "password": PASSWORD}
@@ -225,7 +229,7 @@ class TestGateComparison:
         other = TestClient(gates.admin.app)
         StudioTestClient.sign_in(other, "other", PASSWORD)
         response = other.get(f"/api/v1/gates/compare?a={a['id']}&b={a['id']}")
-        assert response.status_code == 403
+        assert response.status_code == 404
 
 
 class TestDecision:

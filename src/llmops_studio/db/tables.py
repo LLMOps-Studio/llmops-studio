@@ -9,6 +9,7 @@ from typing import Any, ClassVar
 
 from sqlalchemy import (
     JSON,
+    CheckConstraint,
     Float,
     ForeignKey,
     Integer,
@@ -51,6 +52,9 @@ class RunRow(Base):
     # workflow and for a gate.
     workflow_version_id: Mapped[int | None] = mapped_column(
         ForeignKey("workflow_versions.id", ondelete="SET NULL"), index=True
+    )
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), index=True
     )
 
     nodes: Mapped[list["NodeRunRow"]] = relationship(
@@ -156,27 +160,38 @@ class MembershipRow(Base):
 
 
 class ProjectRow(Base):
-    """A workspace of agents, datasets and prompts. Stage 1 has one: the
-    "personal" project that the migration creates."""
+    """A workspace of agents, datasets, prompts, workflows and runs.
+
+    A project belongs to one user (a personal project) or to one team.
+    A user sees their own personal projects and the projects of their teams.
+    """
 
     __tablename__ = "projects"
-
-    PERSONAL: ClassVar[str] = "personal"
+    __table_args__ = (
+        CheckConstraint(
+            "(team_id IS NULL) <> (owner_user_id IS NULL)", name="one_owner"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     slug: Mapped[str] = mapped_column(String(64), unique=True)
     name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    team_id: Mapped[int | None] = mapped_column(
+        ForeignKey("teams.id", ondelete="RESTRICT"), index=True
+    )
+    owner_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), index=True
+    )
+    archived_at: Mapped[datetime | None]
     created_at: Mapped[datetime]
 
 
 class AgentRow(Base):
     __tablename__ = "agents"
-    __table_args__ = (UniqueConstraint("team_id", "slug"),)
+    __table_args__ = (UniqueConstraint("project_id", "slug"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    team_id: Mapped[int] = mapped_column(
-        ForeignKey("teams.id", ondelete="CASCADE"), index=True
-    )
     project_id: Mapped[int] = mapped_column(
         ForeignKey("projects.id", ondelete="RESTRICT"), index=True
     )

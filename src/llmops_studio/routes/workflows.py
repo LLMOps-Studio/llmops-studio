@@ -47,18 +47,24 @@ class WorkflowRoutes:
                 status_code=status,
             )
 
-    async def list_workflows(self, request: Request) -> list[WorkflowRecord]:
-        """The saved workflows with their newest version."""
-        await self._auth.principal(request)
-        return await self._store.all()
+    async def list_workflows(
+        self, request: Request, project: str | None = None
+    ) -> list[WorkflowRecord]:
+        """The saved workflows of ``?project=`` (without it, of every
+        project) with their newest version."""
+        return await self._store.all(await self._auth.principal(request), project)
 
-    async def create(self, body: WorkflowCreate, request: Request) -> WorkflowDetail:
-        """A new saved workflow, named after the workflow, as version 1."""
-        return await self._store.create(await self._auth.principal(request), body)
+    async def create(
+        self, body: WorkflowCreate, request: Request, project: str | None = None
+    ) -> WorkflowDetail:
+        """A new saved workflow, named after the workflow, as version 1, in
+        ``?project=`` (default: the user's personal project)."""
+        return await self._store.create(
+            await self._auth.principal(request), body, project
+        )
 
     async def get_workflow(self, workflow_id: int, request: Request) -> WorkflowDetail:
-        await self._auth.principal(request)
-        return await self._store.get(workflow_id)
+        return await self._store.get(await self._auth.principal(request), workflow_id)
 
     async def add_version(
         self, workflow_id: int, body: WorkflowSave, request: Request
@@ -73,5 +79,6 @@ class WorkflowRoutes:
         self, workflow_id: int, number: int, request: Request
     ) -> WorkflowVersionDetail:
         """One version: the workflow, its YAML and the node positions."""
-        await self._auth.principal(request)
-        return await self._store.version(workflow_id, number)
+        return await self._store.version(
+            await self._auth.principal(request), workflow_id, number
+        )

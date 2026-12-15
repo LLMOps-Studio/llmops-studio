@@ -58,6 +58,15 @@ class StudioTestClient:
             if scratch is not None:
                 shutil.rmtree(scratch, ignore_errors=True)
 
+    @classmethod
+    def join(cls, client: TestClient, team: str, role: str = "lead") -> None:
+        """The admin joins ``team``: an admin sees only the projects of its
+        own teams."""
+        response = client.put(
+            f"/api/v1/teams/{team}/members/{cls.ADMIN}", json={"role": role}
+        )
+        assert response.status_code == 200, response.text
+
     @staticmethod
     def sign_in(client: TestClient, username: str, password: str) -> None:
         response = client.post(

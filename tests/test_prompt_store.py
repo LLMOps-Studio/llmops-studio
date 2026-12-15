@@ -13,7 +13,9 @@ def gates(tmp_path):
 class TestPromptStore:
     def create(self, client, template="Ticket: {text}"):
         return client.post(
-            PROMPTS, json={"name": "triage", "template": template, "note": "first"}
+            PROMPTS,
+            params={"project": "support"},
+            json={"name": "triage", "template": template, "note": "first"},
         )
 
     def test_create_gives_version_1_with_variables(self, gates):
@@ -23,7 +25,7 @@ class TestPromptStore:
         prompt = response.json()
         assert prompt["latest"]["number"] == 1
         assert prompt["latest"]["variables"] == ["text"]
-        assert prompt["project"] == "personal"
+        assert prompt["project"] == "support"
 
     def test_a_new_text_is_a_new_version_and_the_same_text_is_not(self, gates):
         prompt = self.create(gates.admin).json()

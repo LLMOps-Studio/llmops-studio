@@ -43,7 +43,7 @@ class TestWorkflowStore:
 
         saved = Saved.create(client, layout={"src": {"x": 1, "y": 2}})
 
-        assert saved["name"] == "pipeline" and saved["project"] == "personal"
+        assert saved["name"] == "pipeline" and saved["project"] == "admin-personal"
         assert saved["latest"]["number"] == 1 and saved["latest"]["nodes"] == 3
         assert saved["latest"]["id"] > 0
         version = client.get(f"{WORKFLOWS}/{saved['id']}/versions/1").json()
@@ -76,9 +76,11 @@ class TestWorkflowStore:
 
     def test_viewer_reads_but_cannot_save(self, studio):
         client, _ = studio
-        saved = Saved.create(client)
         viewer = TestClient(client.app)
         StudioTestClient.sign_in(viewer, *self.viewer(client))
+        saved = client.post(
+            WORKFLOWS, params={"project": "t"}, json={"workflow": PIPELINE}
+        ).json()
 
         assert viewer.get(f"{WORKFLOWS}/{saved['id']}").status_code == 200
         response = viewer.post(
@@ -89,6 +91,7 @@ class TestWorkflowStore:
     @staticmethod
     def viewer(client: TestClient) -> tuple[str, str]:
         client.post("/api/v1/teams", json={"slug": "t", "name": "T"})
+        StudioTestClient.join(client, "t")
         client.post(
             "/api/v1/users",
             json={

@@ -8,8 +8,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from llmops_studio.audit import AuditLog
-from llmops_studio.auth import AccessPolicy, Principal
+from llmops_studio.auth import AccessPolicy, Principal, Role
 from llmops_studio.db import Database
+from llmops_studio.db.personal import PersonalProject
 from llmops_studio.db.tables import (
     AgentRow,
     AgentVersionRow,
@@ -18,6 +19,7 @@ from llmops_studio.db.tables import (
     AuditRow,
     GateRunRow,
     MembershipRow,
+    ProjectRow,
     PromptRow,
     PromptVersionRow,
     TeamRow,
@@ -29,7 +31,7 @@ from llmops_studio.errors import (
     InvalidInputError,
     NotFoundError,
 )
-from llmops_studio.projects import ProjectDirectory
+from llmops_studio.projects import ProjectScope
 
 from .models import (
     AgentCreate,
@@ -64,17 +66,29 @@ class RegistryService:
     def __init__(self, database: Database, policy: AccessPolicy) -> None:
         self._database = database
         self._policy = policy
+        self.scope = ProjectScope(policy)
 
     # ------------------------------------------------------------- teams
 
     async def create_team(self, principal: Principal, body: TeamCreate) -> TeamRecord:
         self._policy.require(principal, "team.create")
         async with self._database.session() as session, session.begin():
-            session.add(TeamRow(slug=body.slug, name=body.name, created_at=self._now()))
+            team = TeamRow(slug=body.slug, name=body.name, created_at=self._now())
+            session.add(team)
             try:
                 await session.flush()
             except IntegrityError:
                 raise ConflictError(f"team '{body.slug}' exists") from None
+            # Each team starts with one project, named like the team.
+            session.add(
+                ProjectRow(
+                    slug=await PersonalProject.free_slug(session, body.slug),
+                    name=body.name,
+                    description="",
+                    team_id=team.id,
+                    created_at=self._now(),
+                )
+            )
             AuditLog.add(session, principal.user_id, "team.create", f"team:{body.slug}")
         return TeamRecord(slug=body.slug, name=body.name, members={})
 
@@ -103,6 +117,8 @@ class RegistryService:
             if membership is None:
                 session.add(MembershipRow(team_id=team.id, user_id=user.id, role=role))
             else:
+                if role != Role.LEAD.value:
+                    await self._keep_a_lead(session, team, membership)
                 membership.role = role
             AuditLog.add(
                 session,
@@ -128,6 +144,7 @@ class RegistryService:
             )
             if membership is None:
                 raise NotFoundError(f"'{username}' is not in team '{team_slug}'")
+            await self._keep_a_lead(session, team, membership)
             await session.delete(membership)
             AuditLog.add(
                 session,
@@ -137,19 +154,46 @@ class RegistryService:
                 detail={"user": username},
             )
 
+    @staticmethod
+    async def _keep_a_lead(
+        session: AsyncSession, team: TeamRow, membership: MembershipRow
+    ) -> None:
+        """A team with a lead keeps one: without a lead nobody can manage the
+        members, and when everyone leaves, nobody sees the team's projects."""
+        if membership.role != Role.LEAD.value:
+            return
+        leads = await session.scalar(
+            select(func.count()).where(
+                MembershipRow.team_id == team.id,
+                MembershipRow.role == Role.LEAD.value,
+            )
+        )
+        if leads <= 1:
+            raise ConflictError(
+                f"team '{team.slug}' needs a lead; make another member lead first"
+            )
+
     # ------------------------------------------------------------ agents
+    # ``project``: a project slug; None is the user's personal project.
+
+    async def project_of_team(
+        self, principal: Principal, team_slug: str, project: str | None
+    ) -> str:
+        """The project slug behind the old ``/teams/{team}/agents`` address."""
+        async with self._database.session() as session:
+            row = await self.scope.for_team(session, principal, team_slug, project)
+            return row.slug
 
     async def create_agent(
-        self, principal: Principal, team_slug: str, body: AgentCreate
+        self, principal: Principal, project: str | None, body: AgentCreate
     ) -> AgentRecord:
-        self._policy.require(principal, "agent.create", team_slug)
         async with self._database.session() as session, session.begin():
-            team = await self.find_team(session, team_slug)
+            row = await self.scope.require(session, principal, project, "agent.create")
+            # Read before the flush: a failed flush expires the row.
+            project_slug = row.slug
             owner = await self.find_user(session, body.owner) if body.owner else None
-            project = await ProjectDirectory.personal(session)
             agent = AgentRow(
-                team_id=team.id,
-                project_id=project.id,
+                project_id=row.id,
                 slug=body.slug,
                 type=body.type.value,
                 description=body.description,
@@ -161,49 +205,75 @@ class RegistryService:
             try:
                 await session.flush()
             except IntegrityError:
-                raise ConflictError(f"agent '{team_slug}/{body.slug}' exists") from None
+                raise ConflictError(
+                    f"agent '{project_slug}/{body.slug}' exists"
+                ) from None
             AuditLog.add(
                 session,
                 principal.user_id,
                 "agent.create",
-                f"agent:{team_slug}/{body.slug}",
+                f"agent:{row.slug}/{body.slug}",
                 detail={"type": body.type.value},
             )
-            return await self._agent_record(session, team, agent)
+            return await self._agent_record(session, row, agent)
 
     async def list_agents(
-        self, principal: Principal, team_slug: str
+        self, principal: Principal, project: str | None
     ) -> list[AgentRecord]:
-        self._policy.require(principal, "agent.read", team_slug)
+        """The agents of one project; ``*`` or None: of every project the
+        user may read."""
         async with self._database.session() as session:
-            team = await self.find_team(session, team_slug)
-            agents = await session.scalars(
-                select(AgentRow)
-                .where(AgentRow.team_id == team.id)
-                .order_by(AgentRow.slug)
+            ids = await self.scope.ids(session, principal, project)
+            rows = await session.execute(
+                select(ProjectRow, AgentRow)
+                .join(AgentRow, AgentRow.project_id == ProjectRow.id)
+                .where(ProjectRow.id.in_(ids))
+                .order_by(ProjectRow.slug, AgentRow.slug)
             )
-            return [await self._agent_record(session, team, agent) for agent in agents]
+            records = []
+            for row, agent in rows.tuples():
+                team = await ProjectScope.team_of(session, row)
+                if self.scope.allows(principal, row, team, "agent.read"):
+                    records.append(await self._agent_record(session, row, agent))
+            return records
 
     async def get_agent(
-        self, principal: Principal, team_slug: str, agent_slug: str
+        self, principal: Principal, project: str | None, agent_slug: str
     ) -> AgentRecord:
-        self._policy.require(principal, "agent.read", team_slug)
         async with self._database.session() as session:
-            team = await self.find_team(session, team_slug)
-            agent = await self.find_agent(session, team, agent_slug)
-            return await self._agent_record(session, team, agent)
+            row, agent = await self.agent_in(
+                session, principal, project, agent_slug, "agent.read"
+            )
+            return await self._agent_record(session, row, agent)
+
+    async def agent_in(
+        self,
+        session: AsyncSession,
+        principal: Principal,
+        project: str | None,
+        agent_slug: str,
+        permission: str,
+        write: bool = False,
+    ) -> tuple[ProjectRow, AgentRow]:
+        """The project and the agent, when the principal has ``permission``."""
+        row = await self.scope.require(session, principal, project, permission, write)
+        return row, await self.find_agent(session, row, agent_slug)
 
     # ---------------------------------------------------------- versions
 
     async def create_version(
-        self, principal: Principal, team_slug: str, agent_slug: str, spec: VersionSpec
+        self,
+        principal: Principal,
+        project: str | None,
+        agent_slug: str,
+        spec: VersionSpec,
     ) -> VersionCreated:
         """A new dev version, or the existing one with the same content hash."""
-        self._policy.require(principal, "version.create", team_slug)
         content_hash = spec.content_hash()
         async with self._database.session() as session, session.begin():
-            team = await self.find_team(session, team_slug)
-            agent = await self.find_agent(session, team, agent_slug)
+            row, agent = await self.agent_in(
+                session, principal, project, agent_slug, "version.create", write=True
+            )
             await self._check_refs(session, agent, spec)
             existing = await session.scalar(
                 select(AgentVersionRow).where(
@@ -212,7 +282,7 @@ class RegistryService:
                 )
             )
             if existing is not None:
-                record = await self._version_record(session, team, agent, existing)
+                record = await self._version_record(session, row, agent, existing)
                 return VersionCreated(created=False, **record.model_dump())
             number = (
                 await session.scalar(
@@ -222,7 +292,7 @@ class RegistryService:
                 )
                 or 0
             ) + 1
-            row = AgentVersionRow(
+            version = AgentVersionRow(
                 agent_id=agent.id,
                 number=number,
                 content_hash=content_hash,
@@ -231,9 +301,9 @@ class RegistryService:
                 created_by=principal.user_id,
                 created_at=self._now(),
             )
-            session.add(row)
+            session.add(version)
             await session.flush()
-            ref = self.ref(team_slug, agent_slug, number)
+            ref = self.ref(row.slug, agent_slug, number)
             AuditLog.add(
                 session,
                 principal.user_id,
@@ -241,59 +311,67 @@ class RegistryService:
                 f"version:{ref}",
                 detail={"content_hash": content_hash},
             )
-            record = await self._version_record(session, team, agent, row)
+            record = await self._version_record(session, row, agent, version)
             return VersionCreated(created=True, **record.model_dump())
 
     async def list_versions(
-        self, principal: Principal, team_slug: str, agent_slug: str
+        self, principal: Principal, project: str | None, agent_slug: str
     ) -> list[VersionRecord]:
-        self._policy.require(principal, "version.read", team_slug)
         async with self._database.session() as session:
-            team = await self.find_team(session, team_slug)
-            agent = await self.find_agent(session, team, agent_slug)
-            rows = await session.scalars(
+            row, agent = await self.agent_in(
+                session, principal, project, agent_slug, "version.read"
+            )
+            versions = await session.scalars(
                 select(AgentVersionRow)
                 .where(AgentVersionRow.agent_id == agent.id)
                 .order_by(AgentVersionRow.number.desc())
             )
             return [
-                await self._version_record(session, team, agent, row) for row in rows
+                await self._version_record(session, row, agent, version)
+                for version in versions
             ]
 
     async def get_version(
-        self, principal: Principal, team_slug: str, agent_slug: str, number: int
+        self, principal: Principal, project: str | None, agent_slug: str, number: int
     ) -> VersionRecord:
-        self._policy.require(principal, "version.read", team_slug)
         async with self._database.session() as session:
-            team = await self.find_team(session, team_slug)
-            agent = await self.find_agent(session, team, agent_slug)
-            row = await self.find_version(session, agent, number)
-            return await self._version_record(session, team, agent, row)
+            row, agent = await self.agent_in(
+                session, principal, project, agent_slug, "version.read"
+            )
+            version = await self.find_version(session, agent, number)
+            return await self._version_record(session, row, agent, version)
 
     async def change_stage(
         self,
         principal: Principal,
-        team_slug: str,
+        project: str | None,
         agent_slug: str,
         number: int,
         change: StageChange,
     ) -> VersionRecord:
-        self._policy.require(principal, self.PERMISSION[change.stage], team_slug)
         async with self._database.session() as session, session.begin():
-            team = await self.find_team(session, team_slug)
-            agent = await self.find_agent(session, team, agent_slug)
-            row = await self.find_version(session, agent, number)
-            current = Stage(row.stage)
-            ref = self.ref(team_slug, agent_slug, number)
+            row, agent = await self.agent_in(
+                session,
+                principal,
+                project,
+                agent_slug,
+                self.PERMISSION[change.stage],
+                write=True,
+            )
+            version = await self.find_version(session, agent, number)
+            current = Stage(version.stage)
+            ref = self.ref(row.slug, agent_slug, number)
             if change.stage not in self.TRANSITIONS[current]:
                 raise ConflictError(
                     f"{ref}: {current.value} cannot change to {change.stage.value}"
                 )
             override = False
             if change.stage is Stage.PRODUCTION:
-                override = await self._check_gate(session, principal, row, ref, change)
-                await self._retire_production(session, principal, agent, team_slug)
-            row.stage = change.stage.value
+                override = await self._check_gate(
+                    session, principal, version, ref, change
+                )
+                await self._retire_production(session, principal, agent, row.slug)
+            version.stage = change.stage.value
             AuditLog.add(
                 session,
                 principal.user_id,
@@ -303,7 +381,7 @@ class RegistryService:
                 detail={"from": current.value, "to": change.stage.value},
             )
             await session.flush()
-            return await self._version_record(session, team, agent, row)
+            return await self._version_record(session, row, agent, version)
 
     # ----------------------------------------------------------- helpers
 
@@ -364,8 +442,8 @@ class RegistryService:
         )
 
     @staticmethod
-    def ref(team: str, agent: str, number: int) -> str:
-        return f"{team}/{agent}@v{number}"
+    def ref(project: str, agent: str, number: int) -> str:
+        return f"{project}/{agent}@v{number}"
 
     async def _check_gate(
         self,
@@ -394,7 +472,7 @@ class RegistryService:
         session: AsyncSession,
         principal: Principal,
         agent: AgentRow,
-        team_slug: str,
+        project_slug: str,
     ) -> None:
         current = await session.scalars(
             select(AgentVersionRow).where(
@@ -408,7 +486,7 @@ class RegistryService:
                 session,
                 principal.user_id,
                 "version.stage",
-                f"version:{self.ref(team_slug, agent.slug, previous.number)}",
+                f"version:{self.ref(project_slug, agent.slug, previous.number)}",
                 reason="replaced by a new production version",
                 detail={"from": "production", "to": "retired"},
             )
@@ -440,12 +518,16 @@ class RegistryService:
         return user
 
     @staticmethod
-    async def find_agent(session: AsyncSession, team: TeamRow, slug: str) -> AgentRow:
+    async def find_agent(
+        session: AsyncSession, project: ProjectRow, slug: str
+    ) -> AgentRow:
         agent = await session.scalar(
-            select(AgentRow).where(AgentRow.team_id == team.id, AgentRow.slug == slug)
+            select(AgentRow).where(
+                AgentRow.project_id == project.id, AgentRow.slug == slug
+            )
         )
         if agent is None:
-            raise NotFoundError(f"agent '{team.slug}/{slug}' does not exist")
+            raise NotFoundError(f"agent '{project.slug}/{slug}' does not exist")
         return agent
 
     @staticmethod
@@ -475,7 +557,7 @@ class RegistryService:
 
     @staticmethod
     async def _agent_record(
-        session: AsyncSession, team: TeamRow, agent: AgentRow
+        session: AsyncSession, project: ProjectRow, agent: AgentRow
     ) -> AgentRecord:
         owner = await session.get(UserRow, agent.owner_id) if agent.owner_id else None
         numbers = await session.execute(
@@ -488,7 +570,8 @@ class RegistryService:
             n for n, stage in stages.items() if stage == Stage.PRODUCTION.value
         ]
         return AgentRecord(
-            team=team.slug,
+            project=project.slug,
+            team=await ProjectScope.team_of(session, project),
             slug=agent.slug,
             type=AgentType(agent.type),
             description=agent.description,
@@ -501,12 +584,12 @@ class RegistryService:
     async def _version_record(
         self,
         session: AsyncSession,
-        team: TeamRow,
+        project: ProjectRow,
         agent: AgentRow,
         row: AgentVersionRow,
     ) -> VersionRecord:
         creator = await session.get(UserRow, row.created_by) if row.created_by else None
-        ref = self.ref(team.slug, agent.slug, row.number)
+        ref = self.ref(project.slug, agent.slug, row.number)
         return VersionRecord(
             ref=ref,
             number=row.number,

@@ -25,6 +25,7 @@ from llmops_studio.gates import (
 )
 from llmops_studio.nodes import StudioCatalog
 from llmops_studio.observability import ObservabilityService
+from llmops_studio.projects import ProjectService
 from llmops_studio.prompts import PromptStore
 from llmops_studio.providers import GatewayAdminClient, ProviderService
 from llmops_studio.runs import (
@@ -63,12 +64,15 @@ class StudioServices:
         self.audit = AuditLog(self.database)
         self.auth = AuthService(self.database, self.audit)
         self.policy = AccessPolicy.load()
+        self.projects = ProjectService(self.database, self.policy)
         self.registry = RegistryService(self.database, self.policy)
         self.store = RunStore(self.database)
         self.broker = self._broker()
         self.runner = RunRunner(self.catalog, self.store, self.broker)
         self.labs = LabDirectory.from_env()
-        self.runs = RunService(self.catalog, self.store, self._launcher(), self.labs)
+        self.runs = RunService(
+            self.catalog, self.store, self._launcher(), self.labs, self.policy
+        )
         self.suites = SuiteStore(self.config.suites_dir, self.config.datasets_dir)
         self.gate_settings = GateSettingsService(
             self.database, self.policy, self.suites

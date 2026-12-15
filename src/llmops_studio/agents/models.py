@@ -55,7 +55,9 @@ class AgentCreate(BaseModel):
 
 
 class AgentRecord(BaseModel):
-    team: str
+    project: str
+    # The team that owns the project; None for a personal project.
+    team: str | None
     slug: str
     type: AgentType
     description: str
