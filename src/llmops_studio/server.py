@@ -25,6 +25,7 @@ from llmops_studio.engine import NodeCatalog
 from llmops_studio.errors import StudioError
 from llmops_studio.routes import (
     AdminRoutes,
+    AgentDatasetRoutes,
     AgentRoutes,
     AssetRoutes,
     AuthRoutes,
@@ -93,6 +94,7 @@ class StudioApp(StudioServices):
             GateRoutes(
                 self.gates, self.gate_settings, self.registry, self.authenticator
             ),
+            AgentDatasetRoutes(self.agent_datasets, self.registry, self.authenticator),
             FleetRoutes(self.fleet, self.authenticator),
             CatalogRoutes(self.datasets, self.observability, self.authenticator),
             AssetRoutes(self.assets, self.authenticator),

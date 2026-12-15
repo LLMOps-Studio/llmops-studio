@@ -6,6 +6,7 @@ a run executes with the same catalog, store, finishers and events in both.
 
 from llmops_studio.agents import RegistryService
 from llmops_studio.assets import UploadStorage
+from llmops_studio.assets.agent_datasets import AgentDatasetService
 from llmops_studio.assets.service import AssetService
 from llmops_studio.audit import AuditLog
 from llmops_studio.auth import AccessPolicy, AuthService
@@ -93,6 +94,9 @@ class StudioServices:
         self.storage = UploadStorage(self.config.uploads_dir)
         self.assets = AssetService(
             self.database, self.policy, self.storage, self.suites
+        )
+        self.agent_datasets = AgentDatasetService(
+            self.database, self.policy, self.assets, self.gate_settings, self.suites
         )
         self.observability = ObservabilityService(self.chat_client, self.store)
         self.fleet = FleetService(self.database, self.policy, self.gates)

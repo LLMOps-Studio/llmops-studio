@@ -1,4 +1,5 @@
 from .admin import AdminRoutes
+from .agent_datasets import AgentDatasetRoutes
 from .agents import AgentRoutes
 from .assets import AssetRoutes
 from .auth import AuthRoutes
@@ -15,6 +16,7 @@ from .workflows import WorkflowRoutes
 
 __all__ = [
     "AdminRoutes",
+    "AgentDatasetRoutes",
     "AgentRoutes",
     "AssetRoutes",
     "AuthRoutes",
