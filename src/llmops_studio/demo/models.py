@@ -37,7 +37,9 @@ class DemoData(BaseModel):
         """A copy in which every version spec uses ``model``."""
         agents = [
             agent.model_copy(
-                update={"versions": [{**spec, "model": model} for spec in agent.versions]}
+                update={
+                    "versions": [{**spec, "model": model} for spec in agent.versions]
+                }
             )
             for agent in self.agents
         ]
