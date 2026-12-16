@@ -43,6 +43,8 @@ class SuiteStore:
             data["checks"][name] = {"min_ci_lower": value}
         if settings.p95_max_s is not None:
             data["checks"]["latency"] = {"p95_max_s": settings.p95_max_s}
+        if settings.margin is not None and data["checks"].get("vs_baseline"):
+            data["checks"]["vs_baseline"]["margin"] = settings.margin
         return Suite.model_validate(data)
 
     @staticmethod

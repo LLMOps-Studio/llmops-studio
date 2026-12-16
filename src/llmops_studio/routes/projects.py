@@ -1,7 +1,8 @@
 """Projects: ``/api/v1/projects``."""
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 
+from llmops_studio.audit import AuditEntry
 from llmops_studio.auth import Authenticator
 from llmops_studio.projects import (
     ProjectCreate,
@@ -24,6 +25,7 @@ class ProjectRoutes:
             ("/projects/{slug}", self.get, "GET", ProjectRecord, 200),
             ("/projects/{slug}", self.update, "PATCH", ProjectRecord, 200),
             ("/projects/{slug}/members", self.members, "GET", list[ProjectMember], 200),
+            ("/projects/{slug}/activity", self.activity, "GET", list[AuditEntry], 200),
             (
                 "/projects/{slug}/members/{username}",
                 self.set_member,
@@ -84,4 +86,20 @@ class ProjectRoutes:
         """Remove the user's project role; the user stays in the team."""
         await self._service.remove_member(
             await self._auth.principal(request), slug, username
+        )
+
+    async def activity(
+        self,
+        slug: str,
+        request: Request,
+        user: str | None = None,
+        kind: str | None = None,
+        before: int | None = None,
+        limit: int = Query(default=50, ge=1, le=200),
+    ) -> list[AuditEntry]:
+        """Who did what in the project, newest first. ``kind``: gate,
+        version, agent, asset, prompt, workflow, run, project, provider.
+        ``before``: entries older than this id (the next page)."""
+        return await self._service.activity(
+            await self._auth.principal(request), slug, user, kind, before, limit
         )

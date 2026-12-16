@@ -1,0 +1,79 @@
+"""S20: a provider open to some projects only; a refused run is audited."""
+
+import pytest
+from fastapi.testclient import TestClient
+from studio_client import StudioTestClient
+
+WORKFLOW = {
+    "name": "ask",
+    "nodes": [{"id": "m", "type": "model_ref", "config": {"alias": "groq-fast"}}],
+    "edges": [],
+}
+
+
+class Platform:
+    """Projects "hr" and "ops" of the admin; groq-fast runs on Groq."""
+
+    def __init__(self, admin: TestClient, studio) -> None:
+        self.admin = admin
+        for slug in ("hr", "ops"):
+            admin.post("/api/v1/projects", json={"slug": slug, "name": slug})
+        studio.providers._providers = {"groq-fast": "groq", "llama3.2:3b": "ollama"}
+        studio.providers._providers_at = float("inf")
+
+    def limit(self, projects: list[str] | None):
+        return self.admin.put(
+            "/api/v1/admin/provider-access/groq",
+            json={"projects": projects, "reason": "Groq for HR only"},
+        )
+
+    def run(self, project: str) -> int:
+        response = self.admin.post(
+            "/api/v1/runs", params={"project": project}, json={"workflow": WORKFLOW}
+        )
+        return response.status_code
+
+
+@pytest.fixture
+def platform(tmp_path):
+    with StudioTestClient.admin(tmp_path) as (admin, studio):
+        yield Platform(admin, studio)
+
+
+class TestProviderAccess:
+    def test_every_project_uses_every_provider_by_default(self, platform):
+        assert platform.admin.get("/api/v1/admin/provider-access").json() == []
+        assert platform.run("ops") == 202
+
+    def test_limited_provider_refuses_other_projects(self, platform):
+        assert platform.limit(["hr"]).json() == [
+            {"provider": "groq", "projects": ["hr"]}
+        ]
+
+        assert platform.run("hr") == 202
+        assert platform.run("ops") == 403
+
+    def test_change_and_refusal_are_audited(self, platform):
+        platform.limit(["hr"])
+        platform.run("ops")
+
+        audit = {e["action"]: e for e in platform.admin.get("/api/v1/audit").json()}
+        assert audit["provider.projects"]["reason"] == "Groq for HR only"
+        assert audit["provider.denied"]["target"] == "project:ops"
+
+    def test_null_opens_the_provider_again(self, platform):
+        platform.limit([])
+        assert platform.run("hr") == 403
+
+        platform.limit(None)
+        assert platform.run("hr") == 202
+
+    def test_only_admin_changes_access(self, platform, tmp_path):
+        platform.admin.post(
+            "/api/v1/users", json={"username": "can", "password": "a-long-password-1"}
+        )
+        can = TestClient(platform.admin.app)
+        StudioTestClient.sign_in(can, "can", "a-long-password-1")
+
+        response = can.put("/api/v1/admin/provider-access/groq", json={"projects": []})
+        assert response.status_code == 403

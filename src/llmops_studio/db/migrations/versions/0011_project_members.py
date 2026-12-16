@@ -35,7 +35,7 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("role", sa.String(20), nullable=False),
-        sa.Column("added_at", sa.DateTime(), nullable=False),
+        sa.Column("added_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("project_id", "user_id"),
     )
     op.create_index("ix_project_members_project_id", "project_members", ["project_id"])

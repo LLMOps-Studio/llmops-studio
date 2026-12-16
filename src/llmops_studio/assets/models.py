@@ -58,6 +58,15 @@ class AssetRecord(BaseModel):
     created_at: datetime
     latest: AssetVersionRecord | None
     versions: int
+    # The number of the official version of a golden set; None: none.
+    official: int | None = None
+
+
+class OfficialMark(BaseModel):
+    """Mark one version of a golden set official, or none (null)."""
+
+    version: int | None = Field(default=None, ge=1)
+    reason: str = Field(default="", max_length=500)
 
 
 class AssetDetail(AssetRecord):

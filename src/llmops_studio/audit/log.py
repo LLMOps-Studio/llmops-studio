@@ -24,9 +24,11 @@ class AuditLog:
         target: str,
         reason: str = "",
         detail: dict[str, Any] | None = None,
+        project_id: int | None = None,
     ) -> None:
         """Add an entry in the caller's transaction, so the change and its
-        audit entry are written together or not at all."""
+        audit entry are written together or not at all. ``project_id``: the
+        project of the change, for the project's activity."""
         session.add(
             AuditRow(
                 at=datetime.now(UTC),
@@ -35,6 +37,7 @@ class AuditLog:
                 target=target,
                 reason=reason,
                 detail=detail or {},
+                project_id=project_id,
             )
         )
 
@@ -45,13 +48,22 @@ class AuditLog:
         target: str,
         reason: str = "",
         detail: dict[str, Any] | None = None,
+        project_id: int | None = None,
     ) -> None:
         async with self._database.session() as session, session.begin():
-            self.add(session, actor_id, action, target, reason, detail)
+            self.add(session, actor_id, action, target, reason, detail, project_id)
 
     async def list(
-        self, limit: int = 100, action: str | None = None
+        self,
+        limit: int = 100,
+        action: str | None = None,
+        project_id: int | None = None,
+        actor: str | None = None,
+        kind: str | None = None,
+        before: int | None = None,
     ) -> list[AuditEntry]:
+        """Newest first. ``kind``: the first part of the action (``gate``,
+        ``version``, ``asset`` ...); ``before``: entries older than this id."""
         query = (
             select(AuditRow, UserRow.username)
             .outerjoin(UserRow, AuditRow.actor_id == UserRow.id)
@@ -60,6 +72,14 @@ class AuditLog:
         )
         if action:
             query = query.where(AuditRow.action == action)
+        if project_id is not None:
+            query = query.where(AuditRow.project_id == project_id)
+        if actor:
+            query = query.where(UserRow.username == actor)
+        if kind:
+            query = query.where(AuditRow.action.startswith(f"{kind}."))
+        if before is not None:
+            query = query.where(AuditRow.id < before)
         async with self._database.session() as session:
             rows = await session.execute(query)
             return [

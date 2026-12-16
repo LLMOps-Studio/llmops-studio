@@ -122,7 +122,11 @@ class WorkflowStore:
                 raise ConflictError(f"a workflow named '{name}' exists") from None
             await self._add_version(session, principal, workflow, body)
             AuditLog.add(
-                session, principal.user_id, "workflow.create", f"workflow:{name}"
+                session,
+                principal.user_id,
+                "workflow.create",
+                f"workflow:{name}",
+                project_id=project.id,
             )
             workflow_id = workflow.id
         return await self.get(principal, workflow_id)
@@ -149,6 +153,7 @@ class WorkflowStore:
                 "workflow.version",
                 f"workflow:{workflow.name}@{row.number}",
                 reason=body.note,
+                project_id=workflow.project_id,
             )
             record = await self._version_record(session, row)
             return WorkflowVersionCreated(created=True, **record.model_dump())

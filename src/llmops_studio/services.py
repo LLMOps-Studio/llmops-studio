@@ -25,7 +25,9 @@ from llmops_studio.gates import (
     SuiteStore,
 )
 from llmops_studio.imports.service import TraceImportService
+from llmops_studio.labproxy import LabProxyService
 from llmops_studio.nodes import StudioCatalog
+from llmops_studio.notes import NoteService
 from llmops_studio.observability import ObservabilityService
 from llmops_studio.projects import ProjectService
 from llmops_studio.prompts import PromptStore
@@ -67,6 +69,7 @@ class StudioServices:
         self.auth = AuthService(self.database, self.audit)
         self.policy = AccessPolicy.load()
         self.projects = ProjectService(self.database, self.policy)
+        self.notes = NoteService(self.database, self.policy)
         self.registry = RegistryService(self.database, self.policy)
         self.store = RunStore(self.database)
         self.broker = self._broker()
@@ -109,6 +112,14 @@ class StudioServices:
             self.database, self.policy, self.gateway_admin, self.chat_client
         )
         self.runs.pricing = self.providers
+        self.runs.access = self.providers
+        self.lab_proxy = LabProxyService(
+            self.database,
+            self.policy,
+            self.lab_client.urls,
+            self.store,
+            self.providers,
+        )
         self.system = SystemStatusService(
             self.config.executor, self.chat_client, self.store, self.labs
         )
@@ -121,6 +132,7 @@ class StudioServices:
         await self.runs.stop()
         await self.chat_client.close()
         await self.lab_client.close()
+        await self.lab_proxy.close()
         await self.gateway_admin.close()
         await self.broker.close()
         await self.database.close()

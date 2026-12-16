@@ -32,6 +32,7 @@ from .models import (
     AssetVersionRecord,
     CheckedFile,
     MediaType,
+    OfficialMark,
     RowsVersion,
 )
 from .storage import UploadStorage
@@ -43,6 +44,8 @@ class AssetService:
         MediaType.PDF: "application/pdf",
         MediaType.TXT: "text/plain; charset=utf-8",
     }
+    # Marking the official version of a golden set (G7).
+    MARK_OFFICIAL: ClassVar[str] = "dataset.mark_official"
     """Every change of content is a new version; a version never changes.
 
     The same content as an existing version of the asset adds nothing and
@@ -138,6 +141,7 @@ class AssetService:
                 "asset.create",
                 f"{kind.value}:{name}",
                 detail={"sha256": self._storage.sha256(checked.content)},
+                project_id=project.id,
             )
             asset_id = asset.id
         return await self.get(principal, asset_id)
@@ -248,6 +252,7 @@ class AssetService:
                 f"{asset.kind}:{asset.name}@{row.number}",
                 reason=note,
                 detail={"sha256": sha},
+                project_id=asset.project_id,
             )
             record = await self._version_record(session, row, [])
             return AssetVersionCreated(created=True, **record.model_dump())
@@ -313,7 +318,45 @@ class AssetService:
             created_at=asset.created_at,
             latest=await self._version_record(session, latest, []) if latest else None,
             versions=latest.number if latest else 0,
+            official=await self._official_number(session, asset),
         )
+
+    @staticmethod
+    async def _official_number(session: AsyncSession, asset: AssetRow) -> int | None:
+        if asset.official_version_id is None:
+            return None
+        row = await session.get(AssetVersionRow, asset.official_version_id)
+        return row.number if row else None
+
+    # ----------------------------------------------------------- official
+
+    async def mark_official(
+        self, principal: Principal, asset_id: int, mark: OfficialMark
+    ) -> AssetDetail:
+        """G7: one version of a golden set is the official one (project
+        lead). Audit: asset.official."""
+        async with self._database.session() as session, session.begin():
+            asset, _ = await self._open(
+                session, principal, asset_id, permission=self.MARK_OFFICIAL
+            )
+            if asset.kind != AssetKind.DATASET.value:
+                raise ConflictError(f"{asset.kind} '{asset.name}' is not a golden set")
+            before = await self._official_number(session, asset)
+            if mark.version is None:
+                asset.official_version_id = None
+            else:
+                version = await self._find_version(session, asset_id, mark.version)
+                asset.official_version_id = version.id
+            AuditLog.add(
+                session,
+                principal.user_id,
+                "asset.official",
+                f"{asset.kind}:{asset.name}",
+                reason=mark.reason,
+                detail={"before": before, "after": mark.version},
+                project_id=asset.project_id,
+            )
+        return await self.get(principal, asset_id)
 
     @staticmethod
     async def _version_record(
@@ -356,6 +399,7 @@ class AssetService:
         principal: Principal,
         asset_id: int,
         write: bool = False,
+        permission: str | None = None,
     ) -> tuple[AssetRow, str]:
         """The asset and its project slug; 404 when the user does not see
         its project."""
@@ -366,8 +410,8 @@ class AssetService:
                 session,
                 principal,
                 project,
-                "asset.write" if write else "asset.read",
-                write,
+                permission or ("asset.write" if write else "asset.read"),
+                write or permission is not None,
             )
         except NotFoundError:
             raise NotFoundError(f"asset {asset_id} does not exist") from None

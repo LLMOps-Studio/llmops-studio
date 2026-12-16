@@ -18,7 +18,12 @@ from llmops_studio.db.tables import (
     TeamRow,
     UserRow,
 )
-from llmops_studio.errors import ConflictError, NotFoundError, UnauthenticatedError
+from llmops_studio.errors import (
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    UnauthenticatedError,
+)
 
 from .credentials import Passwords, Tokens
 from .models import (
@@ -191,28 +196,73 @@ class AuthService:
             else None
         )
         async with self._database.session() as session, session.begin():
+            project_id = None
+            if request.project is not None:
+                project_id = await self._key_project(session, principal, request)
             row = ApiKeyRow(
                 prefix=prefix,
                 key_hash=Tokens.digest(key),
                 name=request.name,
                 user_id=principal.user_id,
+                project_id=project_id,
+                role=request.role.value if request.role else None,
                 created_at=now,
                 expires_at=expires,
             )
             session.add(row)
             AuditLog.add(
-                session, principal.user_id, "api_key.create", f"api_key:{prefix}"
+                session,
+                principal.user_id,
+                "api_key.create",
+                f"api_key:{prefix}",
+                detail={"project": request.project, "role": row.role},
             )
-        return ApiKeyCreated(key=key, **self._key_record(row).model_dump())
+            record = self._key_record(row, request.project)
+        return ApiKeyCreated(key=key, **record.model_dump())
+
+    @staticmethod
+    async def _key_project(
+        session: AsyncSession, principal: Principal, request: ApiKeyCreate
+    ) -> int:
+        """The project of a new project key: one that the user opens, and a
+        role no higher than the user's own."""
+        project = await session.scalar(
+            select(ProjectRow).where(ProjectRow.slug == request.project)
+        )
+        if project is None:
+            raise NotFoundError(f"project '{request.project}' does not exist")
+        if project.owner_user_id is not None:
+            if project.owner_user_id != principal.user_id:
+                raise NotFoundError(f"project '{request.project}' does not exist")
+            return project.id
+        team = await session.get(TeamRow, project.team_id)
+        if team is None or team.slug not in principal.roles:
+            raise NotFoundError(f"project '{request.project}' does not exist")
+        own = (
+            ProjectRole.LEAD
+            if principal.roles[team.slug] == Role.LEAD
+            else principal.project_roles.get(project.slug)
+        )
+        if own is None:
+            raise ForbiddenError(
+                f"'{principal.username}' has no role in project '{project.slug}'"
+            )
+        if request.role is not None and request.role.rank > own.rank:
+            raise ForbiddenError(
+                f"a key cannot have more than your role '{own.value}' in"
+                f" project '{project.slug}'"
+            )
+        return project.id
 
     async def list_api_keys(self, principal: Principal) -> list[ApiKeyRecord]:
         async with self._database.session() as session:
-            rows = await session.scalars(
-                select(ApiKeyRow)
+            rows = await session.execute(
+                select(ApiKeyRow, ProjectRow.slug)
+                .outerjoin(ProjectRow, ProjectRow.id == ApiKeyRow.project_id)
                 .where(ApiKeyRow.user_id == principal.user_id)
                 .order_by(ApiKeyRow.id)
             )
-            return [self._key_record(row) for row in rows]
+            return [self._key_record(row, project) for row, project in rows]
 
     async def revoke_api_key(self, principal: Principal, prefix: str) -> None:
         async with self._database.session() as session, session.begin():
@@ -244,7 +294,18 @@ class AuthService:
             if user is None or not user.is_active:
                 raise UnauthenticatedError()
             await PersonalProject.ensure(session, user)
-            return await self._principal(session, user, "api_key", None)
+            principal = await self._principal(session, user, "api_key", None)
+            if row.project_id is None:
+                return principal
+            project = await session.get(ProjectRow, row.project_id)
+            # A project key is never a platform admin key.
+            return principal.model_copy(
+                update={
+                    "is_admin": False,
+                    "key_project": project.slug if project else "",
+                    "key_role": ProjectRole(row.role) if row.role else None,
+                }
+            )
 
     # ------------------------------------------------------------ helpers
 
@@ -290,10 +351,12 @@ class AuthService:
         )
 
     @staticmethod
-    def _key_record(row: ApiKeyRow) -> ApiKeyRecord:
+    def _key_record(row: ApiKeyRow, project: str | None = None) -> ApiKeyRecord:
         return ApiKeyRecord(
             prefix=row.prefix,
             name=row.name,
+            project=project,
+            role=ProjectRole(row.role) if row.role else None,
             created_at=row.created_at,
             expires_at=row.expires_at,
             revoked_at=row.revoked_at,

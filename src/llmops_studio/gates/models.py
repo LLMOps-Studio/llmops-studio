@@ -241,6 +241,9 @@ class GateSettings(BaseModel):
     rates: dict[str, float] = Field(default_factory=dict)
     # At most the suite's value.
     p95_max_s: float | None = Field(default=None, gt=0)
+    # How much worse than the baseline the candidate may be; at most the
+    # suite's margin (0.03: a drop of 4 points does not pass).
+    margin: float | None = Field(default=None, ge=0.0, lt=1.0)
 
 
 class GateSettingsView(BaseModel):
@@ -249,6 +252,8 @@ class GateSettingsView(BaseModel):
     # The thresholds of the suite file, to show next to the settings.
     suite_rates: dict[str, float]
     suite_p95_max_s: float | None
+    # The suite's margin against the baseline; None: no baseline check.
+    suite_margin: float | None = None
     # Fields that a dataset of this suite needs.
     required_fields: list[str]
     # "name@number" of the uploaded dataset, or the suite's file path.

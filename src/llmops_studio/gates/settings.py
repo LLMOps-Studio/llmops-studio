@@ -60,6 +60,7 @@ class GateSettingsService:
                 "agent.gate_settings",
                 f"agent:{row.slug}/{agent_slug}",
                 detail=agent.gate_settings,
+                project_id=row.id,
             )
             return await self._view(session, agent)
 
@@ -104,6 +105,15 @@ class GateSettingsService:
             if settings.p95_max_s > latency.p95_max_s:
                 raise InvalidInputError(
                     f"p95 must be at most {latency.p95_max_s} s (the suite);"
+                    " a higher value would loosen the gate"
+                )
+        if settings.margin is not None:
+            paired = suite.checks.vs_baseline
+            if paired is None:
+                raise InvalidInputError(f"suite {suite.ref} has no baseline check")
+            if settings.margin > paired.margin:
+                raise InvalidInputError(
+                    f"margin must be at most {paired.margin} (the suite);"
                     " a higher value would loosen the gate"
                 )
 
@@ -151,6 +161,9 @@ class GateSettingsService:
                 if getattr(suite.checks, name) is not None
             },
             suite_p95_max_s=latency.p95_max_s if latency else None,
+            suite_margin=(
+                suite.checks.vs_baseline.margin if suite.checks.vs_baseline else None
+            ),
             required_fields=SuiteStore.required_fields(suite),
             dataset=dataset,
         )

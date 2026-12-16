@@ -1,19 +1,33 @@
-"""The Providers page of the platform admin, and the cost of runs."""
+"""The Providers page of the platform admin, the projects that may use
+each provider, and the cost of runs."""
 
 import time
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from llmops_studio.audit import AuditLog
 from llmops_studio.auth import AccessPolicy, Principal
 from llmops_studio.client.gateway import GatewayChatClient
 from llmops_studio.db import Database
-from llmops_studio.db.tables import ProviderPriceRow
+from llmops_studio.db.tables import (
+    ProjectRow,
+    ProviderLimitRow,
+    ProviderPriceRow,
+    ProviderProjectRow,
+)
+from llmops_studio.errors import ConflictError, ForbiddenError, NotFoundError
 from llmops_studio.runs import RunUsage
 
 from .client import GatewayAdminClient
-from .models import EgressChange, PriceList, ProviderPrice, ProviderReport
+from .models import (
+    EgressChange,
+    PriceList,
+    ProviderAccess,
+    ProviderAccessChange,
+    ProviderPrice,
+    ProviderReport,
+)
 
 
 class ProviderService:
@@ -87,6 +101,152 @@ class ProviderService:
                 },
             )
         return PriceList(prices=list((await self._price_rows()).values()))
+
+    # ------------------------------------------------- provider access
+
+    async def access(self, principal: Principal) -> list[ProviderAccess]:
+        """The providers that only some projects may use."""
+        self._policy.require(principal, self.PERMISSION)
+        async with self._database.session() as session:
+            return await self._access(session)
+
+    async def set_access(
+        self, principal: Principal, provider: str, change: ProviderAccessChange
+    ) -> list[ProviderAccess]:
+        """Open ``provider`` to the projects of ``change`` only, or to every
+        project (None). Audit: provider.projects."""
+        self._policy.require(principal, self.PERMISSION)
+        async with self._database.session() as session, session.begin():
+            before = {a.provider: a.projects for a in await self._access(session)}
+            await session.execute(
+                delete(ProviderProjectRow).where(
+                    ProviderProjectRow.provider == provider
+                )
+            )
+            limit = await session.get(ProviderLimitRow, provider)
+            if change.projects is None:
+                if limit is not None:
+                    await session.delete(limit)
+            else:
+                if limit is None:
+                    limit = ProviderLimitRow(provider=provider)
+                    session.add(limit)
+                limit.updated_by = principal.user_id
+                limit.updated_at = datetime.now(UTC)
+                for slug in sorted(set(change.projects)):
+                    project = await session.scalar(
+                        select(ProjectRow).where(ProjectRow.slug == slug)
+                    )
+                    if project is None:
+                        raise NotFoundError(f"project '{slug}' does not exist")
+                    session.add(
+                        ProviderProjectRow(provider=provider, project_id=project.id)
+                    )
+            AuditLog.add(
+                session,
+                principal.user_id,
+                "provider.projects",
+                f"provider:{provider}",
+                reason=change.reason,
+                detail={"before": before.get(provider), "after": change.projects},
+            )
+            await session.flush()
+            return await self._access(session)
+
+    async def check(
+        self, principal: Principal, project_id: int, models: set[str]
+    ) -> None:
+        """403 when a model of ``models`` runs on a provider that the project
+        may not use. Audit: provider.denied."""
+        if not models:
+            return
+        async with self._database.session() as session:
+            limited = await self._limited(session)
+            if not limited:
+                return
+            providers = await self._model_providers()
+            if not providers:
+                raise ConflictError(
+                    "the gateway does not answer: the providers of the models"
+                    " cannot be checked"
+                )
+            allowed = set(
+                await session.scalars(
+                    select(ProviderProjectRow.provider).where(
+                        ProviderProjectRow.project_id == project_id
+                    )
+                )
+            )
+            denied = sorted(
+                {
+                    (model, providers[model])
+                    for model in models
+                    if providers.get(model) in limited
+                    and providers[model] not in allowed
+                }
+            )
+            if not denied:
+                return
+            project = await session.get(ProjectRow, project_id)
+            slug = project.slug if project else str(project_id)
+        async with self._database.session() as session, session.begin():
+            AuditLog.add(
+                session,
+                principal.user_id,
+                "provider.denied",
+                f"project:{slug}",
+                detail={
+                    "models": [m for m, _ in denied],
+                    "providers": [p for _, p in denied],
+                },
+                project_id=project_id,
+            )
+        model, provider = denied[0]
+        raise ForbiddenError(
+            f"project '{slug}' may not use provider '{provider}' (model '{model}')"
+        )
+
+    async def models_for(self, project_id: int, models: list[str]) -> list[str]:
+        """``models`` without those that the project may not use."""
+        async with self._database.session() as session:
+            limited = await self._limited(session)
+            if not limited:
+                return models
+            allowed = set(
+                await session.scalars(
+                    select(ProviderProjectRow.provider).where(
+                        ProviderProjectRow.project_id == project_id
+                    )
+                )
+            )
+        providers = await self._model_providers()
+        return [
+            model
+            for model in models
+            if providers.get(model) not in limited or providers[model] in allowed
+        ]
+
+    @staticmethod
+    async def _limited(session) -> set[str]:
+        return set(await session.scalars(select(ProviderLimitRow.provider)))
+
+    @staticmethod
+    async def _access(session) -> list[ProviderAccess]:
+        limits = list(await session.scalars(select(ProviderLimitRow.provider)))
+        rows = await session.execute(
+            select(ProviderProjectRow.provider, ProjectRow.slug).join(
+                ProjectRow, ProjectRow.id == ProviderProjectRow.project_id
+            )
+        )
+        projects: dict[str, list[str]] = {provider: [] for provider in limits}
+        for provider, slug in rows:
+            projects.setdefault(provider, []).append(slug)
+        return [
+            ProviderAccess(provider=provider, projects=sorted(slugs))
+            for provider, slugs in sorted(projects.items())
+        ]
+
+    # ------------------------------------------------------------- cost
 
     async def price(self, usage: RunUsage) -> RunUsage:
         """Fill the provider and the cost of each model of ``usage``."""

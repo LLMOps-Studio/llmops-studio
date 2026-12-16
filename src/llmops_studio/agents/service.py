@@ -224,6 +224,7 @@ class RegistryService:
                 "agent.create",
                 f"agent:{row.slug}/{body.slug}",
                 detail={"type": body.type.value},
+                project_id=row.id,
             )
             return await self._agent_record(session, row, agent)
 
@@ -320,6 +321,7 @@ class RegistryService:
                 "version.create",
                 f"version:{ref}",
                 detail={"content_hash": content_hash},
+                project_id=row.id,
             )
             record = await self._version_record(session, row, agent, version)
             return VersionCreated(created=True, **record.model_dump())
@@ -389,6 +391,7 @@ class RegistryService:
                 f"version:{ref}",
                 reason=change.reason,
                 detail={"from": current.value, "to": change.stage.value},
+                project_id=row.id,
             )
             await session.flush()
             return await self._version_record(session, row, agent, version)
@@ -499,6 +502,7 @@ class RegistryService:
                 f"version:{self.ref(project_slug, agent.slug, previous.number)}",
                 reason="replaced by a new production version",
                 detail={"from": "production", "to": "retired"},
+                project_id=agent.project_id,
             )
 
     @staticmethod

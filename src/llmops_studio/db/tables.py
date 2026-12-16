@@ -128,6 +128,12 @@ class ApiKeyRow(Base):
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
+    # A key of one project: it works in that project only, with at most
+    # ``role``. None: the key works like the user.
+    project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    role: Mapped[str | None] = mapped_column(String(20))
     created_at: Mapped[datetime]
     expires_at: Mapped[datetime | None]
     revoked_at: Mapped[datetime | None]
@@ -295,6 +301,11 @@ class AssetRow(Base):
         ForeignKey("users.id", ondelete="SET NULL")
     )
     created_at: Mapped[datetime]
+    # The official version of a golden set (dataset), marked by a project
+    # lead; None: no version is official.
+    official_version_id: Mapped[int | None] = mapped_column(
+        ForeignKey("asset_versions.id", ondelete="SET NULL", use_alter=True)
+    )
 
 
 class AssetVersionRow(Base):
@@ -472,7 +483,59 @@ class AuditRow(Base):
     action: Mapped[str] = mapped_column(String(64), index=True)
     target: Mapped[str] = mapped_column(String(200))
     reason: Mapped[str] = mapped_column(Text, default="")
+    # The project of the change; None for platform and team changes.
+    project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="SET NULL"), index=True
+    )
     detail: Mapped[dict[str, Any]]
+
+
+class NoteRow(Base):
+    """G8: a plain note on an agent, a version, a gate run or a dataset
+    version of a project. No threads, no notifications."""
+
+    __tablename__ = "notes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    # agent, version, gate or dataset_version
+    target_kind: Mapped[str] = mapped_column(String(20))
+    # The agent slug, "agent@number", the gate run id or the dataset version id.
+    target: Mapped[str] = mapped_column(String(200), index=True)
+    author_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime]
+
+
+class ProviderProjectRow(Base):
+    """A project that may use a provider. A provider with no row is open to
+    every project; a provider with rows only to those projects. A provider
+    in ``provider_limits`` without rows is open to no project."""
+
+    __tablename__ = "provider_projects"
+    __table_args__ = (UniqueConstraint("provider", "project_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    provider: Mapped[str] = mapped_column(String(64), index=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+
+
+class ProviderLimitRow(Base):
+    """A provider that only the projects in ``provider_projects`` may use."""
+
+    __tablename__ = "provider_limits"
+
+    provider: Mapped[str] = mapped_column(String(64), primary_key=True)
+    updated_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    updated_at: Mapped[datetime]
 
 
 class ProviderPriceRow(Base):

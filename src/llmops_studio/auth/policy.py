@@ -51,6 +51,9 @@ class AccessPolicy:
             return True
         if permission in self.admin_only:
             return False
+        if principal.key_project is not None and permission != "team.read":
+            # A project key acts in its project only (ProjectScope).
+            return False
         if team is None:
             return any(
                 permission in self.permissions(role)

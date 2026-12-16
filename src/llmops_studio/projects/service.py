@@ -7,7 +7,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from llmops_studio.audit import AuditLog
+from llmops_studio.audit import AuditEntry, AuditLog
 from llmops_studio.auth import AccessPolicy, Principal, ProjectRole, Role
 from llmops_studio.db import Database
 from llmops_studio.db.tables import (
@@ -111,6 +111,7 @@ class ProjectService:
                 "project.create",
                 f"project:{body.slug}",
                 detail={"team": body.team},
+                project_id=project.id,
             )
             return await self._record(session, project, principal)
 
@@ -138,9 +139,30 @@ class ProjectService:
                 "project.update",
                 f"project:{slug}",
                 detail=changed,
+                project_id=project.id,
             )
             await session.flush()
             return await self._record(session, project, principal)
+
+    # ----------------------------------------------------------- activity
+
+    async def activity(
+        self,
+        principal: Principal,
+        slug: str,
+        user: str | None = None,
+        kind: str | None = None,
+        before: int | None = None,
+        limit: int = 50,
+    ) -> list[AuditEntry]:
+        """Who did what in the project, and when: its audit entries, newest
+        first. Every member of the project reads it."""
+        async with self._database.session() as session:
+            project = await self._scope.find(session, principal, slug)
+            await self._scope.check(session, principal, project, "agent.read")
+        return await AuditLog(self._database).list(
+            limit=limit, project_id=project.id, actor=user, kind=kind, before=before
+        )
 
     # ------------------------------------------------------------ members
 
@@ -186,6 +208,7 @@ class ProjectService:
                 "project.member_set",
                 f"project:{slug}",
                 detail={"user": username, "role": role.value},
+                project_id=project.id,
             )
             await session.flush()
             return await self._members(session, project)
@@ -221,6 +244,7 @@ class ProjectService:
                 "project.member_remove",
                 f"project:{slug}",
                 detail={"user": username},
+                project_id=project.id,
             )
 
     @staticmethod

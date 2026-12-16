@@ -16,13 +16,21 @@ class Role(str, Enum):
 
 class ProjectRole(str, Enum):
     """A role in one team project. A team member without one sees the
-    project's name only."""
+    project's name only. Each role may do all that the roles before it may."""
 
     VIEWER = "viewer"
     # Reads, runs gates and writes notes; changes no agent, version or asset.
     REVIEWER = "reviewer"
     ENGINEER = "engineer"
     LEAD = "lead"
+
+    @property
+    def rank(self) -> int:
+        return list(ProjectRole).index(self)
+
+    def at_most(self, cap: "ProjectRole | None") -> "ProjectRole":
+        """This role, lowered to ``cap``."""
+        return self if cap is None or self.rank <= cap.rank else cap
 
 
 class Principal(BaseModel):
@@ -37,6 +45,9 @@ class Principal(BaseModel):
     roles: dict[str, Role]
     # team project slug -> role in that project
     project_roles: dict[str, ProjectRole] = {}
+    # A project API key: the only project of the request, and its most role.
+    key_project: str | None = None
+    key_role: ProjectRole | None = None
     # "session" (browser cookie) or "api_key" (bearer)
     via: str
     csrf_token: str | None = None
@@ -101,11 +112,18 @@ class UserRecord(BaseModel):
 class ApiKeyCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     expires_in_days: int | None = Field(default=90, ge=1, le=365)
+    # A key of one project (for CI): it works only there. None: like the user.
+    project: str | None = None
+    # The most the key may do in the project; at most the user's own role.
+    # None: the user's role.
+    role: ProjectRole | None = None
 
 
 class ApiKeyRecord(BaseModel):
     prefix: str
     name: str
+    project: str | None = None
+    role: ProjectRole | None = None
     created_at: datetime
     expires_at: datetime | None
     revoked_at: datetime | None

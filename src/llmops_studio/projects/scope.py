@@ -36,6 +36,8 @@ class ProjectScope:
         query = select(ProjectRow.id)
         if principal.user_id is None:
             return query
+        if principal.key_project is not None:
+            query = query.where(ProjectRow.slug == principal.key_project)
         return query.outerjoin(TeamRow, TeamRow.id == ProjectRow.team_id).where(
             or_(
                 ProjectRow.owner_user_id == principal.user_id,
@@ -54,6 +56,8 @@ class ProjectScope:
             return query
         led = [team for team, role in principal.roles.items() if role == Role.LEAD]
         teams = list(principal.roles) if principal.is_admin else led
+        if principal.key_project is not None:
+            query = query.where(ProjectRow.slug == principal.key_project)
         return query.outerjoin(TeamRow, TeamRow.id == ProjectRow.team_id).where(
             or_(
                 ProjectRow.owner_user_id == principal.user_id,
@@ -77,6 +81,9 @@ class ProjectScope:
     def sees(principal: Principal, project: ProjectRow, team: str | None) -> bool:
         if principal.user_id is None:
             return True
+        if principal.key_project is not None and project.slug != principal.key_project:
+            # A project key: other projects stay hidden.
+            return False
         if project.owner_user_id is not None:
             return project.owner_user_id == principal.user_id
         return team is not None and team in principal.roles
@@ -89,8 +96,10 @@ class ProjectScope:
         if team is None:
             return None
         if principal.roles.get(team) == Role.LEAD:
-            return ProjectRole.LEAD
-        return principal.project_roles.get(project.slug)
+            role = ProjectRole.LEAD
+        else:
+            role = principal.project_roles.get(project.slug)
+        return role.at_most(principal.key_role) if role else None
 
     def opens(
         self, principal: Principal, project: ProjectRow, team: str | None
@@ -115,9 +124,14 @@ class ProjectScope:
         if principal.user_id is None:
             return True
         if project.owner_user_id is not None:
-            # The owner may do everything in a personal project; admin-only
-            # permissions (gate override) still need the admin flag.
-            return permission not in self._policy.admin_only or principal.is_admin
+            # The owner may do everything in a personal project (a project
+            # key: up to its role); admin-only permissions (gate override)
+            # still need the admin flag.
+            if permission in self._policy.admin_only and not principal.is_admin:
+                return False
+            if principal.key_role is None:
+                return True
+            return permission in self._policy.permissions(principal.key_role)
         if principal.is_admin:
             return True
         if permission in self._policy.admin_only:

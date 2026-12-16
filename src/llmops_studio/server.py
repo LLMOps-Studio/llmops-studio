@@ -33,7 +33,9 @@ from llmops_studio.routes import (
     FleetRoutes,
     GateRoutes,
     ImportRoutes,
+    LabProxyRoutes,
     NodeRoutes,
+    NoteRoutes,
     ProjectRoutes,
     PromptRoutes,
     ProviderRoutes,
@@ -105,6 +107,8 @@ class StudioApp(StudioServices):
             RunRoutes(self.runs, self.stream, self.authenticator),
             WorkflowRoutes(self.workflows, self.authenticator),
             ProviderRoutes(self.providers, self.authenticator),
+            NoteRoutes(self.notes, self.authenticator),
+            LabProxyRoutes(self.lab_proxy, self.authenticator),
         ):
             app.include_router(routes.router)
         app.openapi = functools.partial(self._openapi_schema, app)

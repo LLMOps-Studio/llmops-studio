@@ -12,6 +12,7 @@ from llmops_studio.assets import (
     AssetRecord,
     AssetRows,
     AssetVersionCreated,
+    OfficialMark,
     RowsVersion,
     UploadRules,
 )
@@ -31,6 +32,7 @@ class AssetRoutes:
             ("/{asset_id}", self.get_asset, "GET", AssetDetail, 200),
             ("/{asset_id}/versions", self.add_file, "POST", AssetVersionCreated, 201),
             ("/{asset_id}/rows", self.add_rows, "POST", AssetVersionCreated, 201),
+            ("/{asset_id}/official", self.mark_official, "PUT", AssetDetail, 200),
             (
                 "/{asset_id}/rows:append",
                 self.append_rows,
@@ -95,6 +97,15 @@ class AssetRoutes:
 
     async def get_asset(self, asset_id: int, request: Request) -> AssetDetail:
         return await self._service.get(await self._auth.principal(request), asset_id)
+
+    async def mark_official(
+        self, asset_id: int, body: OfficialMark, request: Request
+    ) -> AssetDetail:
+        """Mark the official version of a golden set, or none (``version``
+        null). Project lead; audit: asset.official."""
+        return await self._service.mark_official(
+            await self._auth.principal(request), asset_id, body
+        )
 
     async def add_file(
         self,

@@ -101,6 +101,7 @@ class TestWorkflowStore:
             },
         )
         client.put("/api/v1/teams/t/members/vic", json={"role": "viewer"})
+        client.put("/api/v1/projects/t/members/vic", json={"role": "viewer"})
         return "vic", "viewer-password-1"
 
 

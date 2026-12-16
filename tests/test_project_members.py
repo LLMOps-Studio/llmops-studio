@@ -4,51 +4,7 @@ role; a team lead opens every project of the team (S3, S17, S19)."""
 import pytest
 from fastapi.testclient import TestClient
 from studio_client import StudioTestClient
-
-PASSWORD = "a-long-password-1"
-AGENT = {"slug": "bot", "type": "chat"}
-
-
-class Team:
-    """Team "support" with the projects "support" (made with the team) and
-    "triage". lena leads the team; can, murat and ali are members without a
-    project role; burak is in team "knowledge"."""
-
-    def __init__(self, admin: TestClient) -> None:
-        self.admin = admin
-        self.clients: dict[str, TestClient] = {"admin": admin}
-        admin.post("/api/v1/teams", json={"slug": "support", "name": "Support"})
-        admin.post("/api/v1/teams", json={"slug": "knowledge", "name": "Knowledge"})
-        for username, team, role in (
-            ("lena", "support", "lead"),
-            ("can", "support", "engineer"),
-            ("murat", "support", "engineer"),
-            ("ali", "support", "engineer"),
-            ("burak", "knowledge", "lead"),
-        ):
-            admin.post(
-                "/api/v1/users", json={"username": username, "password": PASSWORD}
-            )
-            admin.put(f"/api/v1/teams/{team}/members/{username}", json={"role": role})
-            client = TestClient(admin.app)
-            StudioTestClient.sign_in(client, username, PASSWORD)
-            self.clients[username] = client
-        lena = self.clients["lena"]
-        lena.post(
-            "/api/v1/projects",
-            json={"slug": "triage", "name": "Triage", "team": "support"},
-        )
-        lena.post("/api/v1/agents", params={"project": "support"}, json=AGENT)
-
-    def __getitem__(self, username: str) -> TestClient:
-        return self.clients[username]
-
-    def give(self, project: str, username: str, role: str) -> int:
-        return (
-            self.clients["lena"]
-            .put(f"/api/v1/projects/{project}/members/{username}", json={"role": role})
-            .status_code
-        )
+from team_world import AGENT, Team
 
 
 @pytest.fixture
@@ -179,3 +135,51 @@ class TestVisibility:
         assert (
             can.get("/api/v1/agents", params={"project": "support"}).status_code == 403
         )
+
+
+class TestProjectKeys:
+    """S15: a CI key of one project works there only, with at most its role."""
+
+    @staticmethod
+    def key(client: TestClient, **body) -> TestClient:
+        created = client.post("/api/v1/me/api-keys", json={"name": "ci", **body})
+        assert created.status_code == 201, created.text
+        bearer = TestClient(client.app)
+        bearer.headers["Authorization"] = f"Bearer {created.json()['key']}"
+        return bearer
+
+    def test_key_works_in_its_project_only(self, team):
+        team.give("support", "can", "engineer")
+        team.give("triage", "can", "engineer")
+        ci = self.key(team["can"], project="support")
+
+        assert (
+            ci.get("/api/v1/agents", params={"project": "support"}).status_code == 200
+        )
+        assert ci.get("/api/v1/agents", params={"project": "triage"}).status_code == 404
+        assert [a["project"] for a in ci.get("/api/v1/agents").json()] == ["support"]
+
+    def test_key_role_caps_what_it_may_do(self, team):
+        team.give("support", "can", "engineer")
+        ci = self.key(team["can"], project="support", role="viewer")
+
+        other = {"slug": "other", "type": "chat"}
+        created = ci.post("/api/v1/agents", params={"project": "support"}, json=other)
+        assert created.status_code == 403
+
+    def test_key_cannot_have_more_than_the_user(self, team):
+        team.give("support", "murat", "reviewer")
+
+        response = team["murat"].post(
+            "/api/v1/me/api-keys",
+            json={"name": "ci", "project": "support", "role": "engineer"},
+        )
+        assert response.status_code == 403
+        listed = team["murat"].get("/api/v1/me/api-keys").json()
+        assert listed == []
+
+    def test_admin_project_key_is_not_an_admin_key(self, team):
+        team.admin.post("/api/v1/projects", json={"slug": "adm-lab", "name": "Lab"})
+        ci = self.key(team.admin, project="adm-lab")
+
+        assert ci.get("/api/v1/users").status_code == 403

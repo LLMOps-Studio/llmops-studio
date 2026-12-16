@@ -15,6 +15,7 @@ from .models import (
     AssetVersionCreated,
     AssetVersionRecord,
     MediaType,
+    OfficialMark,
     RowsVersion,
 )
 from .storage import UploadStorage
@@ -29,6 +30,7 @@ __all__ = [
     "AssetVersionCreated",
     "AssetVersionRecord",
     "MediaType",
+    "OfficialMark",
     "RowsVersion",
     "UploadRules",
     "UploadStorage",
