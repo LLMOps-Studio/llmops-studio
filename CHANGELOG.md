@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.0 (Stage 3: teams, projects and project roles)
+
+### Added
+- Project roles: `viewer`, `reviewer`, `engineer`, `lead`. A team lead is a lead in every project of the team. A team member with no project role sees the project name only (`member: false`); its contents answer 403.
+- Project members API: `GET`, `PUT`, `DELETE /api/v1/projects/{slug}/members/...`. `/me` shows `project_roles` and `project_permissions`.
+- Project API keys: a key for one project, with a role that is not higher than the role of its user.
+- Provider access per project (admin): `/api/v1/admin/provider-access`. A refused run, gate or lab call is in the audit log as `provider.denied`. `GET /api/v1/models?project=` shows only the allowed models.
+- Activity of a project: `GET /api/v1/projects/{slug}/activity`. Audit entries now have a project.
+- Official golden set: `PUT /api/v1/assets/{id}/official` (project lead).
+- Notes on agents, versions, gate runs and dataset versions: `/api/v1/notes`.
+- Lab calls through the studio: `/api/v1/labs/{lab}/{path}`, with the project role, provider and file checks.
+- Gate settings: `margin`, only stricter than the suite.
+- Demo data: the Knowledge team, four more projects and the Stage 3 personas.
+
+### Changed
+- Migration 0011: project members. Each team member gets their team role in every project of the team, so the access does not change on upgrade.
+- Migration 0012: project API keys, `audit_log.project_id`, `assets.official_version_id`, notes, provider access.
+- `roles.yaml`: the new role `reviewer` and the permissions `project.members`, `dataset.mark_official`, `note.write`, `lab.use`.
+- A user who leaves a team loses their roles in the projects of the team.
+
 ## 0.2.0 (Stage 2: one person, more projects and agents)
 
 ### Added
