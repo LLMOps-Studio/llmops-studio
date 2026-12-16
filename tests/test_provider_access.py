@@ -4,6 +4,8 @@ import pytest
 from fastapi.testclient import TestClient
 from studio_client import StudioTestClient
 
+from llmops_studio.system import ModelList
+
 WORKFLOW = {
     "name": "ask",
     "nodes": [{"id": "m", "type": "model_ref", "config": {"alias": "groq-fast"}}],
@@ -20,6 +22,11 @@ class Platform:
             admin.post("/api/v1/projects", json={"slug": slug, "name": slug})
         studio.providers._providers = {"groq-fast": "groq", "llama3.2:3b": "ollama"}
         studio.providers._providers_at = float("inf")
+        studio.system.models = self.models
+
+    @staticmethod
+    async def models() -> ModelList:
+        return ModelList(models=["groq-fast", "llama3.2:3b"], reachable=True)
 
     def limit(self, projects: list[str] | None):
         return self.admin.put(
@@ -77,3 +84,11 @@ class TestProviderAccess:
 
         response = can.put("/api/v1/admin/provider-access/groq", json={"projects": []})
         assert response.status_code == 403
+
+    def test_model_list_of_a_project_has_only_its_providers(self, platform):
+        platform.limit(["hr"])
+        listed = platform.admin.get("/api/v1/models", params={"project": "ops"})
+        assert listed.json()["models"] == ["llama3.2:3b"]
+        listed = platform.admin.get("/api/v1/models", params={"project": "hr"})
+        assert listed.json()["models"] == ["groq-fast", "llama3.2:3b"]
+        assert len(platform.admin.get("/api/v1/models").json()["models"]) == 2

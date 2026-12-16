@@ -17,6 +17,7 @@ from llmops_studio.db.tables import (
     ProviderProjectRow,
 )
 from llmops_studio.errors import ConflictError, ForbiddenError, NotFoundError
+from llmops_studio.projects import ProjectScope
 from llmops_studio.runs import RunUsage
 
 from .client import GatewayAdminClient
@@ -48,6 +49,7 @@ class ProviderService:
         self.gateway = gateway
         self._providers: dict[str, str] = {}
         self._providers_at = 0.0
+        self._scope = ProjectScope(policy)
 
     async def report(self, principal: Principal) -> ProviderReport:
         self._policy.require(principal, self.PERMISSION)
@@ -205,6 +207,17 @@ class ProviderService:
         raise ForbiddenError(
             f"project '{slug}' may not use provider '{provider}' (model '{model}')"
         )
+
+    async def models_in(
+        self, principal: Principal, project: str, models: list[str]
+    ) -> list[str]:
+        """``models`` that ``project`` may use; the principal reads it."""
+        async with self._database.session() as session:
+            row = await self._scope.require(
+                session, principal, project, "agent.read", write=False
+            )
+            project_id = row.id
+        return await self.models_for(project_id, models)
 
     async def models_for(self, project_id: int, models: list[str]) -> list[str]:
         """``models`` without those that the project may not use."""

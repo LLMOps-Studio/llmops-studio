@@ -89,7 +89,7 @@ class StudioApp(StudioServices):
         app.add_exception_handler(StudioError, self._studio_error)
 
         for routes in (
-            SystemRoutes(self.system, self.authenticator),
+            SystemRoutes(self.system, self.providers, self.authenticator),
             AuthRoutes(self.auth, self.authenticator, self.policy),
             AdminRoutes(self.auth, self.audit, self.authenticator, self.policy),
             ProjectRoutes(self.projects, self.authenticator),
