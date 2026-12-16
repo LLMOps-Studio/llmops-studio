@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.0 (Stage 2: one person, more projects and agents)
+
+### Added
+- Personal and team projects. A user sees their personal projects and the projects of their teams; another project answers 404. The first sign-in makes the personal project. A new team gets a team project.
+- `/api/v1/projects` (list with counts, create, rename, archive). An archived project refuses writes (409).
+- `?project=` on the lists and the writes. The agent address is `/api/v1/agents/{agent}?project=`; the old `/api/v1/teams/{team}/agents/...` addresses still work.
+- A gate setting, a prompt ref or a corpus ref of another project is refused. A run reads only the files of its own project.
+- Agent datasets: `GET /agents/{agent}/datasets` (each dataset version that the gates read, with sha256, gates and the last verdict); `POST` makes a golden set from the suite's dataset and the gates use it.
+- Trace import: JSONL, Langfuse export and OTel (OTLP JSON). Upload, map the fields, review the candidate rows, accept them into a dataset as one new version. A trace is a candidate only one time in a project.
+- `llmops gate --project`; the target can be `agent@vN`.
+
+### Changed
+- Migration 0009: projects get a team or an owner; each team gets a team project with its agents; runs get a project. Migration 0010: trace imports and candidate rows.
+- The last lead of a team cannot be removed (409).
+- The platform admin sees a team project only as a member of the team.
+
 ## 0.1.0 (Stage 1: one person, one agent)
 
 ### Added
