@@ -5,13 +5,16 @@ from enum import Enum
 
 from pydantic import BaseModel, Field
 
+from llmops_studio.auth import ProjectRole
+
 SLUG = r"^[a-z0-9][a-z0-9-]{1,63}$"
 
 
 class ProjectKind(str, Enum):
     # Owned by one user; nobody else sees it.
     PERSONAL = "personal"
-    # Owned by a team; its members see it, with their team role.
+    # Owned by a team; its members see its name. The project role of a
+    # member (or team lead) opens its contents.
     TEAM = "team"
 
 
@@ -47,3 +50,19 @@ class ProjectRecord(BaseModel):
     archived: bool
     created_at: datetime
     counts: ProjectCounts
+    # The user reads the contents (False: a team project without a role).
+    member: bool = True
+    # The user's role in a team project; None in a personal project.
+    role: ProjectRole | None = None
+
+
+class ProjectMemberSet(BaseModel):
+    role: ProjectRole
+
+
+class ProjectMember(BaseModel):
+    username: str
+    display_name: str
+    role: ProjectRole
+    # True: the role comes from the team lead role, not from the project.
+    team_lead: bool = False

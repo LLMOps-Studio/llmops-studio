@@ -7,7 +7,20 @@ from pydantic import BaseModel, Field
 
 
 class Role(str, Enum):
+    """A role in a team. A team lead is a lead in every project of the team."""
+
     VIEWER = "viewer"
+    ENGINEER = "engineer"
+    LEAD = "lead"
+
+
+class ProjectRole(str, Enum):
+    """A role in one team project. A team member without one sees the
+    project's name only."""
+
+    VIEWER = "viewer"
+    # Reads, runs gates and writes notes; changes no agent, version or asset.
+    REVIEWER = "reviewer"
     ENGINEER = "engineer"
     LEAD = "lead"
 
@@ -22,6 +35,8 @@ class Principal(BaseModel):
     is_admin: bool
     # team slug -> role
     roles: dict[str, Role]
+    # team project slug -> role in that project
+    project_roles: dict[str, ProjectRole] = {}
     # "session" (browser cookie) or "api_key" (bearer)
     via: str
     csrf_token: str | None = None
@@ -61,6 +76,9 @@ class MeResponse(BaseModel):
     roles: dict[str, Role]
     # team slug -> permissions, so the UI hides what the user cannot do
     permissions: dict[str, list[str]]
+    # team project slug -> role and permissions in that project
+    project_roles: dict[str, ProjectRole] = {}
+    project_permissions: dict[str, list[str]] = {}
     admin_permissions: list[str]
 
 

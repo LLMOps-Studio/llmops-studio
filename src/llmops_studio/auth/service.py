@@ -12,6 +12,8 @@ from llmops_studio.db.personal import PersonalProject
 from llmops_studio.db.tables import (
     ApiKeyRow,
     MembershipRow,
+    ProjectMemberRow,
+    ProjectRow,
     SessionRow,
     TeamRow,
     UserRow,
@@ -24,6 +26,7 @@ from .models import (
     ApiKeyCreated,
     ApiKeyRecord,
     Principal,
+    ProjectRole,
     Role,
     SessionGrant,
     UserCreate,
@@ -254,12 +257,18 @@ class AuthService:
             .join(TeamRow, TeamRow.id == MembershipRow.team_id)
             .where(MembershipRow.user_id == user.id)
         )
+        project_roles = await session.execute(
+            select(ProjectRow.slug, ProjectMemberRow.role)
+            .join(ProjectRow, ProjectRow.id == ProjectMemberRow.project_id)
+            .where(ProjectMemberRow.user_id == user.id)
+        )
         return Principal(
             user_id=user.id,
             username=user.username,
             display_name=user.display_name,
             is_admin=user.is_admin,
             roles={slug: Role(role) for slug, role in memberships},
+            project_roles={slug: ProjectRole(role) for slug, role in project_roles},
             via=via,
             csrf_token=csrf_token,
         )

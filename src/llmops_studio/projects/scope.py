@@ -4,6 +4,10 @@ A user sees their own personal projects and the projects of their teams.
 Platform admins see the same: an admin who is not in a team does not see
 its projects. A project that the user does not see answers 404, so its
 existence stays hidden. The system scheduler sees every project.
+
+In a team project, the user's project role gives the permissions. A team
+lead is a lead in every project of the team. A team member without a
+project role sees the project's name only: its contents answer 403.
 """
 
 from typing import ClassVar
@@ -11,7 +15,7 @@ from typing import ClassVar
 from sqlalchemy import Select, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from llmops_studio.auth import AccessPolicy, Principal
+from llmops_studio.auth import AccessPolicy, Principal, ProjectRole, Role
 from llmops_studio.db.personal import PersonalProject
 from llmops_studio.db.tables import ProjectRow, TeamRow, UserRow
 from llmops_studio.errors import ConflictError, ForbiddenError, NotFoundError
@@ -28,7 +32,7 @@ class ProjectScope:
 
     @staticmethod
     def visible_query(principal: Principal) -> Select:
-        """The ids of the projects that the principal sees."""
+        """The ids of the projects that the principal sees by name."""
         query = select(ProjectRow.id)
         if principal.user_id is None:
             return query
@@ -39,14 +43,35 @@ class ProjectScope:
             )
         )
 
+    @staticmethod
+    def open_query(principal: Principal) -> Select:
+        """The ids of the projects whose contents the principal reads: own
+        personal projects, projects of a team that the user leads, projects
+        with a project role. A platform admin reads every project of
+        their teams."""
+        query = select(ProjectRow.id)
+        if principal.user_id is None:
+            return query
+        led = [team for team, role in principal.roles.items() if role == Role.LEAD]
+        teams = list(principal.roles) if principal.is_admin else led
+        return query.outerjoin(TeamRow, TeamRow.id == ProjectRow.team_id).where(
+            or_(
+                ProjectRow.owner_user_id == principal.user_id,
+                TeamRow.slug.in_(teams),
+                ProjectRow.slug.in_(list(principal.project_roles)),
+            )
+        )
+
     async def ids(
         self, session: AsyncSession, principal: Principal, slug: str | None
     ) -> list[int]:
-        """Project ids for a list: one project, or all that the user sees
-        (``*`` or no project given)."""
+        """Project ids for a list: one project, or all whose contents the
+        user reads (``*`` or no project given)."""
         if slug is None or slug == self.ALL:
-            return list(await session.scalars(self.visible_query(principal)))
-        return [(await self.find(session, principal, slug)).id]
+            return list(await session.scalars(self.open_query(principal)))
+        project = await self.find(session, principal, slug)
+        await self.check(session, principal, project, "agent.read", write=False)
+        return [project.id]
 
     @staticmethod
     def sees(principal: Principal, project: ProjectRow, team: str | None) -> bool:
@@ -55,6 +80,27 @@ class ProjectScope:
         if project.owner_user_id is not None:
             return project.owner_user_id == principal.user_id
         return team is not None and team in principal.roles
+
+    @staticmethod
+    def role(
+        principal: Principal, project: ProjectRow, team: str | None
+    ) -> ProjectRole | None:
+        """The principal's role in a team project; None: name only."""
+        if team is None:
+            return None
+        if principal.roles.get(team) == Role.LEAD:
+            return ProjectRole.LEAD
+        return principal.project_roles.get(project.slug)
+
+    def opens(
+        self, principal: Principal, project: ProjectRow, team: str | None
+    ) -> bool:
+        """The principal reads the contents of the project."""
+        if not self.sees(principal, project, team):
+            return False
+        if principal.user_id is None or project.owner_user_id is not None:
+            return True
+        return principal.is_admin or self.role(principal, project, team) is not None
 
     def allows(
         self,
@@ -72,7 +118,12 @@ class ProjectScope:
             # The owner may do everything in a personal project; admin-only
             # permissions (gate override) still need the admin flag.
             return permission not in self._policy.admin_only or principal.is_admin
-        return self._policy.allows(principal, permission, team)
+        if principal.is_admin:
+            return True
+        if permission in self._policy.admin_only:
+            return False
+        role = self.role(principal, project, team)
+        return role is not None and permission in self._policy.permissions(role)
 
     # -------------------------------------------------------------- find
 

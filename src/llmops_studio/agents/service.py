@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from typing import ClassVar
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +19,7 @@ from llmops_studio.db.tables import (
     AuditRow,
     GateRunRow,
     MembershipRow,
+    ProjectMemberRow,
     ProjectRow,
     PromptRow,
     PromptVersionRow,
@@ -146,6 +147,15 @@ class RegistryService:
                 raise NotFoundError(f"'{username}' is not in team '{team_slug}'")
             await self._keep_a_lead(session, team, membership)
             await session.delete(membership)
+            # Out of the team: out of every project of the team at once.
+            await session.execute(
+                delete(ProjectMemberRow).where(
+                    ProjectMemberRow.user_id == user.id,
+                    ProjectMemberRow.project_id.in_(
+                        select(ProjectRow.id).where(ProjectRow.team_id == team.id)
+                    ),
+                )
+            )
             AuditLog.add(
                 session,
                 principal.user_id,

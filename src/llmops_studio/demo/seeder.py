@@ -20,6 +20,8 @@ from typing import ClassVar
 import httpx
 import yaml
 
+from llmops_studio.auth.models import Role
+
 from .models import DemoData
 
 
@@ -80,6 +82,15 @@ class DemoSeeder:
                     f"{team}/members/{user.username}", json={"role": user.role}
                 )
             )
+            if user.role != Role.LEAD:
+                # A team lead leads every project of the team; the others
+                # get the same role in the team's project.
+                self._check(
+                    self._http.put(
+                        f"/api/v1/projects/{data.team.slug}/members/{user.username}",
+                        json={"role": user.role.value},
+                    )
+                )
         for agent in data.agents:
             body = agent.model_dump(include={"slug", "type", "description", "on_call"})
             log.append(self._create(f"{team}/agents", body, agent.slug))

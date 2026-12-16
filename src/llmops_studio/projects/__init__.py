@@ -2,6 +2,8 @@ from .models import (
     ProjectCounts,
     ProjectCreate,
     ProjectKind,
+    ProjectMember,
+    ProjectMemberSet,
     ProjectRecord,
     ProjectUpdate,
 )
@@ -12,6 +14,8 @@ __all__ = [
     "ProjectCounts",
     "ProjectCreate",
     "ProjectKind",
+    "ProjectMember",
+    "ProjectMemberSet",
     "ProjectRecord",
     "ProjectScope",
     "ProjectService",

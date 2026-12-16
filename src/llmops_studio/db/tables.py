@@ -187,6 +187,23 @@ class ProjectRow(Base):
     created_at: Mapped[datetime]
 
 
+class ProjectMemberRow(Base):
+    """A role of one team member in one team project."""
+
+    __tablename__ = "project_members"
+    __table_args__ = (UniqueConstraint("project_id", "user_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    role: Mapped[str] = mapped_column(String(20))
+    added_at: Mapped[datetime]
+
+
 class AgentRow(Base):
     __tablename__ = "agents"
     __table_args__ = (UniqueConstraint("project_id", "slug"),)
