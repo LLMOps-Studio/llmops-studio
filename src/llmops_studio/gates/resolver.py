@@ -26,8 +26,14 @@ class InputResolver:
         self._suites = suites
 
     async def resolve(
-        self, candidate: VersionSpec, baseline: VersionSpec | None, suite: Suite
+        self,
+        candidate: VersionSpec,
+        baseline: VersionSpec | None,
+        suite: Suite,
+        corpus_sha256: str | None = None,
     ) -> ResolvedInputs:
+        """``corpus_sha256``: the version that a named corpus means now;
+        else the sha256 of the spec."""
         providers, tags = await self._lookup()
         return ResolvedInputs(
             candidate=self._model(candidate.model, providers, tags),
@@ -38,7 +44,7 @@ class InputResolver:
                 else None
             ),
             dataset_sha256=self._suites.dataset_sha256(suite),
-            corpus_sha256=candidate.corpus_ref,
+            corpus_sha256=corpus_sha256 or candidate.corpus_ref,
             prompt_ref=candidate.prompt_ref,
         )
 

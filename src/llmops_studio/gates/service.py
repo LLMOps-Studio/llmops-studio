@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from llmops_studio.agents import RegistryService, Stage, VersionSpec
+from llmops_studio.assets.refs import AssetRefs
 from llmops_studio.audit import AuditLog
 from llmops_studio.auth import AccessPolicy, Principal
 from llmops_studio.db import Database
@@ -18,15 +19,23 @@ from llmops_studio.db.tables import (
     UserRow,
 )
 from llmops_studio.engine import NodeRunStatus, RunResult
-from llmops_studio.errors import ConflictError, NotFoundError, StudioError
+from llmops_studio.errors import (
+    ConflictError,
+    InvalidInputError,
+    NotFoundError,
+    StudioError,
+)
 from llmops_studio.projects import ProjectScope
 from llmops_studio.runs import RunFinisher, RunRequest, RunRunner, RunService
 
+from .changes import InputChanges
 from .models import (
     GateComparison,
     GateRequest,
     GateRunRecord,
     GateSummary,
+    GateTrigger,
+    InputChange,
     ResolvedInputs,
     SpecDiff,
     SuiteDetail,
@@ -78,7 +87,14 @@ class GateService(RunFinisher):
         agent_slug: str,
         number: int,
         request: GateRequest,
+        trigger: GateTrigger | None = None,
     ) -> GateRunRecord:
+        """``trigger``: None means a person, or CI when the request came
+        with an API key."""
+        if trigger is None:
+            trigger = (
+                GateTrigger.CI if principal.via == "api_key" else GateTrigger.MANUAL
+            )
         async with self._database.session() as session:
             row = await self._scope.require(session, principal, project, "gate.run")
             project_id, project_slug = row.id, row.slug
@@ -90,16 +106,20 @@ class GateService(RunFinisher):
                 suite = await self._settings.effective(session, agent)
             else:
                 suite = self._suites.load(request.suite)
+            candidate_spec = VersionSpec.model_validate(version.spec)
+            corpus = await self._corpus(session, project_id, candidate_spec)
 
         suite_hash = self._suites.suite_hash(suite)
-        candidate_spec = VersionSpec.model_validate(version.spec)
         baseline_spec = VersionSpec.model_validate(baseline.spec) if baseline else None
-        resolved = await self.resolver.resolve(candidate_spec, baseline_spec, suite)
+        resolved = await self.resolver.resolve(
+            candidate_spec, baseline_spec, suite, corpus
+        )
         resolved_hash = resolved.content_hash()
         if not request.force:
             reused = await self._reusable(version, baseline, suite_hash, resolved_hash)
             if reused is not None:
                 return reused
+        changes = await self._changes(version.id, suite.ref, suite_hash, resolved)
 
         candidate_ref = RegistryService.ref(project_slug, agent_slug, number)
         workflow = SuiteCompiler(suite).compile(
@@ -120,6 +140,12 @@ class GateService(RunFinisher):
                 resolved_hash=resolved_hash,
                 created_by=principal.user_id,
                 created_at=datetime.now(UTC),
+                trigger=trigger.value,
+                changes=(
+                    [change.model_dump() for change in changes]
+                    if changes is not None
+                    else None
+                ),
             )
             session.add(row)
             await session.flush()
@@ -128,12 +154,32 @@ class GateService(RunFinisher):
                 principal.user_id,
                 "gate.run",
                 f"version:{candidate_ref}",
-                detail={"suite": suite.ref, "run_id": run_id},
+                detail={"suite": suite.ref, "run_id": run_id, "trigger": trigger.value},
                 project_id=project_id,
             )
             record = await self._record(session, row)
         self._runs.launch(run_id)
         return record
+
+    async def pending_changes(
+        self, principal: Principal, project: str, agent_slug: str, number: int
+    ) -> tuple[str, list[InputChange] | None]:
+        """What a gate of the version with its own suite would see now: the
+        suite ref and the inputs that differ from its last gate (None: the
+        version has no gate yet). No gate starts."""
+        async with self._database.session() as session:
+            row = await self._scope.require(
+                session, principal, project, "gate.read", write=False
+            )
+            agent = await RegistryService.find_agent(session, row, agent_slug)
+            version = await RegistryService.find_version(session, agent, number)
+            suite = await self._settings.effective(session, agent)
+            spec = VersionSpec.model_validate(version.spec)
+            corpus = await self._corpus(session, row.id, spec)
+        resolved = await self.resolver.resolve(spec, None, suite, corpus)
+        suite_hash = self._suites.suite_hash(suite)
+        changes = await self._changes(version.id, suite.ref, suite_hash, resolved)
+        return suite.ref, changes
 
     async def finished(self, run_id: str, result: RunResult | None) -> None:
         async with self._database.session() as session, session.begin():
@@ -432,4 +478,54 @@ class GateService(RunFinisher):
             resolved=(
                 ResolvedInputs.model_validate(row.resolved) if row.resolved else None
             ),
+            trigger=GateTrigger(row.trigger or GateTrigger.MANUAL.value),
+            changes=(
+                [InputChange.model_validate(item) for item in row.changes]
+                if row.changes is not None
+                else None
+            ),
+        )
+
+    @staticmethod
+    async def _corpus(
+        session: AsyncSession, project_id: int, spec: VersionSpec
+    ) -> str | None:
+        """The corpus version that the spec means now (a named corpus)."""
+        if spec.corpus_ref is None:
+            return None
+        sha256 = await AssetRefs.sha256(session, project_id, "corpus", spec.corpus_ref)
+        if sha256 is None:
+            raise InvalidInputError(
+                f"corpus_ref {spec.corpus_ref}: the project has no such corpus"
+            )
+        return sha256
+
+    async def _changes(
+        self,
+        version_id: int,
+        suite_ref: str,
+        suite_hash: str,
+        resolved: ResolvedInputs,
+    ) -> list[InputChange] | None:
+        """The inputs that differ from the last gate of the version with the
+        same suite; None when there is no such gate."""
+        name = suite_ref.split("@")[0]
+        async with self._database.session() as session:
+            last = await session.scalar(
+                select(GateRunRow)
+                .where(
+                    GateRunRow.agent_version_id == version_id,
+                    GateRunRow.suite.startswith(f"{name}@"),
+                    GateRunRow.resolved.is_not(None),
+                )
+                .order_by(GateRunRow.created_at.desc(), GateRunRow.id.desc())
+                .limit(1)
+            )
+        if last is None:
+            return None
+        return InputChanges.between(
+            ResolvedInputs.model_validate(last.resolved),
+            resolved,
+            last.suite_hash,
+            suite_hash,
         )

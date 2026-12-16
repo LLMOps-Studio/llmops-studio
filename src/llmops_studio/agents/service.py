@@ -7,6 +7,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from llmops_studio.assets.refs import AssetRefs
 from llmops_studio.audit import AuditLog
 from llmops_studio.auth import AccessPolicy, Principal, Role
 from llmops_studio.db import Database
@@ -416,7 +417,7 @@ class RegistryService:
                 raise InvalidInputError(
                     f"prompt_ref {spec.prompt_ref}: no such saved prompt version"
                 )
-        if spec.corpus_ref is not None:
+        if spec.corpus_ref is not None and AssetRefs.is_sha256(spec.corpus_ref):
             found = await session.scalar(
                 select(AssetVersionRow.id)
                 .join(AssetRow, AssetRow.id == AssetVersionRow.asset_id)
@@ -430,6 +431,14 @@ class RegistryService:
             if found is None:
                 raise InvalidInputError(
                     f"corpus_ref {spec.corpus_ref[:12]}: no such corpus version"
+                )
+        elif spec.corpus_ref is not None:
+            current = await AssetRefs.current(
+                session, agent.project_id, "corpus", spec.corpus_ref
+            )
+            if current is None:
+                raise InvalidInputError(
+                    f"corpus_ref {spec.corpus_ref}: the project has no such corpus"
                 )
 
     @staticmethod

@@ -4,12 +4,13 @@ Schema changes go through Alembic migrations (db/migrations/versions);
 these classes and the latest migration must describe the same schema.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, ClassVar
 
 from sqlalchemy import (
     JSON,
     CheckConstraint,
+    Date,
     Float,
     ForeignKey,
     Integer,
@@ -282,6 +283,11 @@ class GateRunRow(Base):
         ForeignKey("users.id", ondelete="SET NULL")
     )
     created_at: Mapped[datetime] = mapped_column(index=True)
+    # Who started the gate: manual (a person), ci (an API key) or nightly.
+    trigger: Mapped[str] = mapped_column(String(20), default="manual")
+    # The inputs that differ from the last gate of the same version and
+    # suite: [{field, before, after}]. None: no earlier gate to compare.
+    changes: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
 
 
 class AssetRow(Base):
@@ -551,3 +557,69 @@ class ProviderPriceRow(Base):
         ForeignKey("users.id", ondelete="SET NULL")
     )
     updated_at: Mapped[datetime]
+
+
+class RevalidationNightRow(Base):
+    """One nightly check of the production versions."""
+
+    __tablename__ = "revalidation_nights"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    started_at: Mapped[datetime] = mapped_column(index=True)
+    # None: the scheduler; else the admin who started it.
+    started_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+
+
+class RevalidationRow(Base):
+    """What the nightly check did with one production version."""
+
+    __tablename__ = "revalidations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    night_id: Mapped[int] = mapped_column(
+        ForeignKey("revalidation_nights.id", ondelete="CASCADE"), index=True
+    )
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    agent_version_id: Mapped[int] = mapped_column(
+        ForeignKey("agent_versions.id", ondelete="CASCADE")
+    )
+    # ran, skipped or error.
+    outcome: Mapped[str] = mapped_column(String(20))
+    reason: Mapped[str] = mapped_column(Text, default="")
+    changes: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
+    gate_run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("gate_runs.id", ondelete="SET NULL")
+    )
+
+
+class ProjectQuotaRow(Base):
+    """The daily limits of one project (G9). No row or None: no limit."""
+
+    __tablename__ = "project_quotas"
+
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
+    )
+    requests_per_day: Mapped[int | None]
+    tokens_per_day: Mapped[int | None]
+    updated_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    updated_at: Mapped[datetime]
+
+
+class ProjectUsageRow(Base):
+    """Model requests and tokens of one project on one day (UTC)."""
+
+    __tablename__ = "project_usage"
+
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
+    )
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    requests: Mapped[int] = mapped_column(Integer, default=0)
+    tokens: Mapped[int] = mapped_column(Integer, default=0)
