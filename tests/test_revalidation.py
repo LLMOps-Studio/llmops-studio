@@ -7,7 +7,7 @@ from sqlalchemy import update
 from llmops_studio.db.tables import GateRunRow
 
 NIGHTS = "/api/v1/revalidation/nights"
-PENDING = "/api/v1/revalidation/pending"
+PENDING = "/api/v1/revalidation/preview"
 
 
 class NightlyStudio:

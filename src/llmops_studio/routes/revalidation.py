@@ -38,8 +38,8 @@ class RevalidationRoutes:
             response_model=NightReport,
         )
         self.router.add_api_route(
-            "/pending",
-            self.pending,
+            "/preview",
+            self.preview,
             methods=["GET"],
             response_model=list[PendingChange],
         )
@@ -61,7 +61,7 @@ class RevalidationRoutes:
         why, or why the last result stays."""
         return await self._service.report(await self._auth.principal(request), night_id)
 
-    async def pending(
+    async def preview(
         self, request: Request, project: str | None = None
     ) -> list[PendingChange]:
         """Production versions whose inputs differ now from their last
