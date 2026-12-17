@@ -32,6 +32,7 @@ from llmops_studio.observability import ObservabilityService
 from llmops_studio.projects import ProjectService
 from llmops_studio.prompts import PromptStore
 from llmops_studio.providers import GatewayAdminClient, ProviderService
+from llmops_studio.revalidation import RevalidationService
 from llmops_studio.runs import (
     CeleryLauncher,
     InlineLauncher,
@@ -107,6 +108,9 @@ class StudioServices:
         )
         self.observability = ObservabilityService(self.chat_client, self.store)
         self.fleet = FleetService(self.database, self.policy, self.gates)
+        self.revalidation = RevalidationService(
+            self.database, self.policy, self.gates, self.config.nightly_max_age_days
+        )
         self.gateway_admin = GatewayAdminClient.from_env()
         self.providers = ProviderService(
             self.database, self.policy, self.gateway_admin, self.chat_client

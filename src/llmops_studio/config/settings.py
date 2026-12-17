@@ -28,6 +28,9 @@ class StudioConfig(BaseModel):
     valkey_url: str = "redis://localhost:6379/0"
     # Hour (UTC) of the nightly gate runs of production versions.
     nightly_hour_utc: int = 2
+    # The nightly check runs a gate again when its last gate is this old,
+    # also with the same inputs: a remote model can change without notice.
+    nightly_max_age_days: int = 7
 
     @classmethod
     def from_env(cls) -> "StudioConfig":
@@ -50,6 +53,8 @@ class StudioConfig(BaseModel):
         config.valkey_url = os.getenv("VALKEY_URL", config.valkey_url)
         if hour := os.getenv("STUDIO_NIGHTLY_HOUR_UTC"):
             config.nightly_hour_utc = int(hour)
+        if days := os.getenv("STUDIO_NIGHTLY_MAX_AGE_DAYS"):
+            config.nightly_max_age_days = int(days)
         if origins := os.getenv("CORS_ALLOWED_ORIGINS"):
             config.cors_origins = [
                 origin.strip() for origin in origins.split(",") if origin.strip()

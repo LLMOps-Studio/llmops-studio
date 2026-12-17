@@ -25,7 +25,11 @@ class InputChanges:
                 InputChange(field="suite", before=before_suite, after=after_suite)
             )
         # A gate without a baseline (the nightly gate) does not compare it.
-        roles = ("candidate", "baseline", "judge") if after.baseline else ("candidate", "judge")
+        roles = (
+            ("candidate", "baseline", "judge")
+            if after.baseline
+            else ("candidate", "judge")
+        )
         for role in roles:
             cls._models(changes, role, getattr(before, role), getattr(after, role))
         for name in ("dataset_sha256", "corpus_sha256", "prompt_ref"):

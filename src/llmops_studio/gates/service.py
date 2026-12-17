@@ -23,7 +23,6 @@ from llmops_studio.errors import (
     ConflictError,
     InvalidInputError,
     NotFoundError,
-    StudioError,
 )
 from llmops_studio.projects import ProjectScope
 from llmops_studio.runs import RunFinisher, RunRequest, RunRunner, RunService
@@ -322,45 +321,6 @@ class GateService(RunFinisher):
                 diffs.append(SpecDiff(field=name, a=left, b=right))
         return diffs
 
-    async def nightly(self) -> list[GateRunRecord]:
-        """Gate each production version again, with fresh model calls.
-
-        The version did not change, but the model behind a provider name
-        can change without notice. A nightly FAIL of a production version
-        is drift, not a code change.
-        """
-        principal = Principal.system()
-        async with self._database.session() as session:
-            rows = await session.execute(
-                select(
-                    ProjectRow.slug,
-                    AgentRow.slug,
-                    AgentRow.type,
-                    AgentVersionRow.number,
-                )
-                .join(AgentRow, AgentRow.project_id == ProjectRow.id)
-                .join(AgentVersionRow, AgentVersionRow.agent_id == AgentRow.id)
-                .where(AgentVersionRow.stage == Stage.PRODUCTION.value)
-                .order_by(ProjectRow.slug, AgentRow.slug)
-            )
-            production = rows.tuples().all()
-        suites = set(self._suites.names())
-        started = []
-        for project, agent, agent_type, number in production:
-            if agent_type not in suites:
-                logger.info(
-                    "nightly: no suite for %s/%s (%s)", project, agent, agent_type
-                )
-                continue
-            request = GateRequest(suite=agent_type, baseline=None, force=True)
-            try:
-                started.append(
-                    await self.start(principal, project, agent, number, request)
-                )
-            except StudioError as error:
-                logger.warning("nightly: %s/%s@v%d: %s", project, agent, number, error)
-        return started
-
     def suite_names(self) -> list[str]:
         return self._suites.names()
 
@@ -500,18 +460,12 @@ class GateService(RunFinisher):
             )
         return sha256
 
-    async def _changes(
-        self,
-        version_id: int,
-        suite_ref: str,
-        suite_hash: str,
-        resolved: ResolvedInputs,
-    ) -> list[InputChange] | None:
-        """The inputs that differ from the last gate of the version with the
-        same suite; None when there is no such gate."""
+    async def last_gate(self, version_id: int, suite_ref: str) -> GateRunRow | None:
+        """The last gate of the version with a suite of the same name (any
+        version of the suite file), with resolved inputs."""
         name = suite_ref.split("@")[0]
         async with self._database.session() as session:
-            last = await session.scalar(
+            return await session.scalar(
                 select(GateRunRow)
                 .where(
                     GateRunRow.agent_version_id == version_id,
@@ -521,6 +475,17 @@ class GateService(RunFinisher):
                 .order_by(GateRunRow.created_at.desc(), GateRunRow.id.desc())
                 .limit(1)
             )
+
+    async def _changes(
+        self,
+        version_id: int,
+        suite_ref: str,
+        suite_hash: str,
+        resolved: ResolvedInputs,
+    ) -> list[InputChange] | None:
+        """The inputs that differ from the last gate of the version with the
+        same suite; None when there is no such gate."""
+        last = await self.last_gate(version_id, suite_ref)
         if last is None:
             return None
         return InputChanges.between(

@@ -158,27 +158,6 @@ class TestRecovery:
         assert record["error"] == "stopped"
 
 
-class TestNightly:
-    def test_production_versions_are_gated_again(self, tmp_path):
-        with GateStudio.open(tmp_path) as gates:
-            suites = tmp_path / "suites"
-            shutil.copy(suites / "tickets.yaml", suites / "extraction.yaml")
-            number = gates.version("good")
-            assert gates.gate(number, suite="extraction")["verdict"] == "PASS"
-            assert gates.promote(number) == 200
-            calls = gates.models.calls
-
-            started = gates.admin.portal.call(gates.studio.gates.nightly)
-            gates.admin.portal.call(gates.studio.runs.wait_idle)
-            history = gates.admin.get(f"{AGENT}/versions/{number}/gates").json()
-
-        assert len(started) == 1
-        assert gates.models.calls > calls  # forced: no reused result
-        assert history[0]["verdict"] == "PASS"
-        assert history[0]["created_by"] is None  # the system scheduler
-        assert history[0]["baseline"] is None
-
-
 @pytest.fixture(autouse=True)
 def _no_real_valkey(monkeypatch):
     monkeypatch.delenv("VALKEY_URL", raising=False)
