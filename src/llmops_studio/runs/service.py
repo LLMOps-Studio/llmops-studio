@@ -31,7 +31,7 @@ from .models import (
 from .queue import RunQueue
 from .spec_draft import VersionSpecDrafter
 from .store import RunStore
-from .usage import ProviderGuard, UsageMeter, UsagePricing
+from .usage import ProviderGuard, QuotaGuard, UsageMeter, UsagePricing
 
 
 class RunService:
@@ -66,6 +66,8 @@ class RunService:
         self.pricing: UsagePricing | None = None
         # None: every project may use every provider (tests, dev).
         self.access: ProviderGuard | None = None
+        # None: no daily limits (tests, dev).
+        self.quota: QuotaGuard | None = None
 
     def validate(self, workflow: Workflow) -> list[ValidationIssue]:
         return self._validator.validate(workflow)
@@ -141,6 +143,8 @@ class RunService:
             )
         await self._check_labs(request.workflow)
         await self._check_files(request.workflow, project_id)
+        if self.quota is not None:
+            await self.quota.check(principal, project_id)
         if self.access is not None:
             await self.access.check(
                 principal or Principal.system(),

@@ -12,7 +12,7 @@ from llmops_studio.db.tables import AgentRow, AgentVersionRow, ProjectRow
 from llmops_studio.gates import GateService
 from llmops_studio.projects import ProjectScope
 
-from .models import FleetEntry
+from .models import FleetEntry, FleetFilter, FleetPage
 
 
 class FleetService:
@@ -53,6 +53,19 @@ class FleetService:
                 if self._scope.allows(principal, row, team, "agent.read"):
                     entries.extend(await self._agent_entries(session, row, team, agent))
             return entries
+
+    async def page(
+        self,
+        principal: Principal,
+        project: str | None,
+        query: FleetFilter,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> FleetPage:
+        """The entries that match ``query``, from ``offset``; ``total``
+        counts all of them."""
+        entries = [e for e in await self.fleet(principal, project) if query.keeps(e)]
+        return FleetPage(entries=entries[offset : offset + limit], total=len(entries))
 
     async def _agent_entries(
         self,

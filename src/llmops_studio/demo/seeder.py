@@ -9,7 +9,9 @@ Settings: STUDIO_URL (default http://localhost:8000), STUDIO_ADMIN_USERNAME,
 STUDIO_ADMIN_PASSWORD, STUDIO_DEMO_PASSWORD (the password of the demo
 users; local demos only) and STUDIO_DEMO_MODEL (a gateway model name for
 all demo versions, for example a Groq alias; default: the models in
-demo.yaml).
+demo.yaml). STUDIO_DEMO_FLEET (a number, default 0) adds that many fleet
+agents with one gate each, on STUDIO_DEMO_FLEET_MODEL (default "mock", the
+gateway's mock model).
 """
 
 import os
@@ -22,6 +24,7 @@ import yaml
 
 from llmops_studio.auth.models import Role
 
+from .fleet import FleetSeeder
 from .models import DemoData
 
 
@@ -29,10 +32,19 @@ class DemoSeeder:
     DATA: ClassVar[Path] = Path(__file__).parent / "data" / "demo.yaml"
     DEFAULT_PASSWORD: ClassVar[str] = "demo-password-1"
 
-    def __init__(self, http: httpx.Client, password: str, data: DemoData) -> None:
+    def __init__(
+        self,
+        http: httpx.Client,
+        password: str,
+        data: DemoData,
+        fleet: int = 0,
+        fleet_model: str = "mock",
+    ) -> None:
         self._http = http
         self._password = password
         self._data = data
+        self._fleet = fleet
+        self._fleet_model = fleet_model
         # The signed-in admin; it joins the team, else it cannot see the
         # team's project.
         self._admin: str | None = None
@@ -49,7 +61,9 @@ class DemoSeeder:
         if model := os.getenv("STUDIO_DEMO_MODEL"):
             data = data.with_model(model)
         password = os.getenv("STUDIO_DEMO_PASSWORD", cls.DEFAULT_PASSWORD)
-        return cls(http, password, data)
+        fleet = int(os.getenv("STUDIO_DEMO_FLEET", "0"))
+        fleet_model = os.getenv("STUDIO_DEMO_FLEET_MODEL", "mock")
+        return cls(http, password, data, fleet, fleet_model)
 
     def sign_in(self, username: str, password: str) -> None:
         response = self._http.post(
@@ -105,6 +119,10 @@ class DemoSeeder:
                 log.append(f"{version['ref']}: {state}")
                 log.append(self._save_prompt(spec["prompt"]))
         log.extend(self._seed_teams())
+        if self._fleet:
+            log.extend(
+                FleetSeeder(self._http, data, self._fleet, self._fleet_model).seed()
+            )
         return log
 
     def _seed_teams(self) -> list[str]:

@@ -18,3 +18,26 @@ class FleetEntry(BaseModel):
     model: str
     # The latest gate run of this version, finished or running.
     gate: GateRunRecord | None
+
+
+class FleetFilter(BaseModel):
+    """Which fleet entries to show. ``verdict``: PASS, FAIL, ERROR, or
+    ``none`` for versions without a gate."""
+
+    agent_type: AgentType | None = None
+    verdict: str | None = None
+
+    def keeps(self, entry: FleetEntry) -> bool:
+        if self.agent_type is not None and entry.agent_type != self.agent_type:
+            return False
+        if self.verdict is None:
+            return True
+        verdict = entry.gate.verdict if entry.gate else None
+        return (verdict or "none").upper() == self.verdict.upper()
+
+
+class FleetPage(BaseModel):
+    """One page of the fleet and the count of all entries that match."""
+
+    entries: list[FleetEntry]
+    total: int

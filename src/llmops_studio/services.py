@@ -32,6 +32,7 @@ from llmops_studio.observability import ObservabilityService
 from llmops_studio.projects import ProjectService
 from llmops_studio.prompts import PromptStore
 from llmops_studio.providers import GatewayAdminClient, ProviderService
+from llmops_studio.quotas import QuotaService
 from llmops_studio.revalidation import RevalidationService
 from llmops_studio.runs import (
     CeleryLauncher,
@@ -100,7 +101,11 @@ class StudioServices:
             self.gate_settings,
             InputResolver(self.chat_client, self.suites),
         )
-        # After the gates: a run's verdict is written before the next starts.
+        # After the gates: a run's verdict and its use are written before
+        # the next run starts.
+        self.quotas = QuotaService(self.database, self.policy, self.store)
+        self.runs.quota = self.quotas
+        self.runner.add_finisher(self.quotas)
         self.runner.add_finisher(self.queue)
         self.datasets = DatasetCatalog(self.suites, self.config.datasets_dir)
         self.prompts = PromptCatalog(self.database, self.policy)
@@ -133,6 +138,7 @@ class StudioServices:
             self.lab_client.urls,
             self.store,
             self.providers,
+            self.quotas,
         )
         self.system = SystemStatusService(
             self.config.executor, self.chat_client, self.store, self.labs

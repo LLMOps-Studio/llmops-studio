@@ -22,6 +22,15 @@ class ProviderGuard(Protocol):
     ) -> None: ...
 
 
+class QuotaGuard(Protocol):
+    """Refuses new work of a project that used its daily limit (quotas
+    package)."""
+
+    async def check(self, principal: Principal | None, project_id: int) -> None: ...
+
+    async def add(self, project_id: int, requests: int, tokens: int = 0) -> None: ...
+
+
 class UsageMeter:
     """Reads the node outputs that carry tokens.
 
