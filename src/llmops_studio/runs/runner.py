@@ -51,9 +51,6 @@ class RunRunner:
         owned = True
         heartbeat = asyncio.create_task(self._heartbeat(run_id))
         try:
-            # A run that did not come through the queue (tests, a direct
-            # call) takes its place here; a claimed run is already running.
-            await self._store.claim(run_id)
             record = await self._store.get(run_id)
             executor = WorkflowExecutor(self._catalog, self._observer)
             result = await executor.execute(
