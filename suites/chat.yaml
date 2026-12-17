@@ -12,4 +12,4 @@ checks:
   match: {min_ci_lower: 0.70}
   determinism: {min_ci_lower: 0.80}
   latency: {p95_max_s: 10}
-  vs_baseline: {alpha: 0.05}
+  vs_baseline: {margin: 0.05, alpha: 0.05}

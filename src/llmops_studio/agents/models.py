@@ -4,7 +4,7 @@ import hashlib
 import json
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Any, ClassVar
 
 from pydantic import BaseModel, Field
 
@@ -72,6 +72,15 @@ class PromptSpec(BaseModel):
     template: str
 
 
+class RagSpec(BaseModel):
+    """Retrieval settings of a RAG agent version."""
+
+    chunk_size: int = Field(ge=1)
+    chunk_overlap: int = Field(default=0, ge=0)
+    top_k: int = Field(default=2, ge=1)
+    embedder: str = Field(default="chroma-default", min_length=1)
+
+
 class VersionSpec(BaseModel):
     """Everything that defines the behaviour of an agent version.
 
@@ -83,12 +92,41 @@ class VersionSpec(BaseModel):
     prompt: PromptSpec
     tools: list[dict[str, Any]] = Field(default_factory=list)
     params: dict[str, Any] = Field(default_factory=dict)
+    prompt_ref: int | None = Field(
+        default=None, description="Id of the saved prompt version of the prompt"
+    )
+    rag: RagSpec | None = None
+    corpus_ref: str | None = Field(
+        default=None,
+        pattern=r"^[0-9a-f]{64}$",
+        description="sha256 of the corpus version",
+    )
+    judge: str | None = Field(
+        default=None, min_length=1, description="Gateway model name of the judge"
+    )
+
+    # Added after the first versions: when empty they stay out of the hash,
+    # so the hash of an older version does not change.
+    OPTIONAL: ClassVar[tuple[str, ...]] = ("prompt_ref", "rag", "corpus_ref", "judge")
 
     def content_hash(self) -> str:
-        canonical = json.dumps(
-            self.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
-        )
+        data = self.model_dump(mode="json")
+        for name in self.OPTIONAL:
+            if data[name] is None:
+                del data[name]
+        canonical = json.dumps(data, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+class Decision(BaseModel):
+    """The latest stage change of a version, from the audit log."""
+
+    stage: Stage
+    by: str | None
+    at: datetime
+    reason: str
+    # True when an admin promoted without a PASS.
+    override: bool
 
 
 class VersionRecord(BaseModel):
@@ -100,6 +138,7 @@ class VersionRecord(BaseModel):
     created_by: str | None
     created_at: datetime
     last_gate: str | None
+    decision: Decision | None = None
 
 
 class VersionCreated(VersionRecord):

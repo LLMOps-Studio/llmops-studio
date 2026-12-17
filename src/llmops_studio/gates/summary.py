@@ -34,7 +34,11 @@ class GateSummarizer:
             rates=self._rates(result),
             latency=self._latency(result),
             checks=[
-                CheckSummary(**check.model_dump(include=set(CheckSummary.model_fields)))
+                CheckSummary(
+                    **check.model_dump(include=set(CheckSummary.model_fields)),
+                    difference=check.details.get("difference"),
+                    n_needed=check.details.get("n_needed"),
+                )
                 for check in (verdict.checks if verdict else [])
             ],
         )
@@ -59,7 +63,15 @@ class GateSummarizer:
         latency = self._as(Latency, node.outputs.get("latency")) if node else None
         if latency is None:
             return None
-        return LatencySummary(n=latency.n, p50=latency.p50, p95=latency.p95)
+        return LatencySummary(
+            n=latency.n,
+            p50=latency.p50,
+            p95=latency.p95,
+            tokens_per_s=latency.tokens_per_s,
+            ttft_n=latency.ttft_n,
+            ttft_p50=latency.ttft_p50,
+            ttft_p95=latency.ttft_p95,
+        )
 
     @staticmethod
     def _as(model: type[ModelT], value: Any) -> ModelT | None:

@@ -26,13 +26,17 @@ from llmops_studio.errors import StudioError
 from llmops_studio.routes import (
     AdminRoutes,
     AgentRoutes,
+    AssetRoutes,
     AuthRoutes,
     CatalogRoutes,
     FleetRoutes,
     GateRoutes,
     NodeRoutes,
+    PromptRoutes,
+    ProviderRoutes,
     RunRoutes,
     SystemRoutes,
+    WorkflowRoutes,
 )
 from llmops_studio.runs import RunEventStream
 from llmops_studio.services import StudioServices
@@ -84,13 +88,15 @@ class StudioApp(StudioServices):
             AuthRoutes(self.auth, self.authenticator, self.policy),
             AdminRoutes(self.auth, self.audit, self.authenticator, self.policy),
             AgentRoutes(self.registry, self.authenticator),
-            GateRoutes(self.gates, self.authenticator),
+            GateRoutes(self.gates, self.gate_settings, self.authenticator),
             FleetRoutes(self.fleet, self.authenticator),
-            CatalogRoutes(
-                self.datasets, self.prompts, self.observability, self.authenticator
-            ),
+            CatalogRoutes(self.datasets, self.observability, self.authenticator),
+            AssetRoutes(self.assets, self.authenticator),
+            PromptRoutes(self.prompt_store, self.prompts, self.authenticator),
             NodeRoutes(self.catalog, self.authenticator),
             RunRoutes(self.runs, self.stream, self.authenticator, self.policy),
+            WorkflowRoutes(self.workflows, self.authenticator),
+            ProviderRoutes(self.providers, self.authenticator),
         ):
             app.include_router(routes.router)
         app.openapi = functools.partial(self._openapi_schema, app)

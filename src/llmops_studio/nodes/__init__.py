@@ -16,11 +16,16 @@ from .generate import GenerateNode
 from .labs import (
     CodeReviewNode,
     MemoryChatNode,
+    MemoryConsistencyNode,
     PromptEvaluateNode,
+    PromptRunNode,
     RagBenchmarkNode,
     SchemaExtractNode,
+    SchemaProbeNode,
 )
+from .rag import FaithfulnessNode, RetrieveNode
 from .report import ReportNode
+from .review import CodeReviewSetNode, FindingsScorerNode
 from .sources import DatasetLoaderNode, ModelRefNode, PromptTemplateNode
 
 
@@ -39,16 +44,24 @@ class StudioCatalog:
         ReportNode,
         CodeReviewNode,
         SchemaExtractNode,
+        SchemaProbeNode,
         MemoryChatNode,
+        MemoryConsistencyNode,
+        PromptRunNode,
         PromptEvaluateNode,
         RagBenchmarkNode,
+        RetrieveNode,
+        FaithfulnessNode,
+        CodeReviewSetNode,
+        FindingsScorerNode,
     )
 
     @classmethod
     def build(cls, resources: Mapping[str, Any] | None = None) -> NodeCatalog:
         """``resources``: ``chat_client`` (GatewayChatClient) for generate,
-        ``lab_client`` (LabClient) for the lab nodes, ``datasets_dir`` for
-        dataset_loader."""
+        ``lab_client`` (LabClient) for the lab nodes, ``datasets_dir`` and
+        ``uploads_dir`` for dataset_loader, ``uploads_dir`` for the corpus of
+        rag_benchmark."""
         catalog = NodeCatalog(resources)
         for node_class in cls.NODES:
             catalog.register(node_class)

@@ -12,23 +12,26 @@ from .payloads import Comparison, GateVerdict, Latency, Rate, Scores
 
 
 class ComparePairedConfig(NodeConfig):
-    alpha: float = Field(default=0.05, gt=0.0, lt=1.0)
+    alpha: float = Field(default=0.05, gt=0.0, lt=0.5)
+    # The candidate may be at most this much worse than the baseline.
+    margin: float = Field(default=0.05, ge=0.0, lt=1.0)
     min_n: int = Field(default=30, ge=1)
 
 
 class ComparePairedNode(Node):
-    """Is the candidate worse than the baseline on the same items?
+    """Is the candidate at most ``margin`` worse than the baseline on the
+    same items?
 
-    McNemar per metric (exact below 25 discordant pairs), Holm correction
-    across metrics. A metric fails only when the candidate is significantly
-    worse (non-inferiority).
+    Per metric: the one-sided lower bound of p_candidate - p_baseline
+    (Newcombe's paired score interval, level 1 - alpha) must be at least
+    -margin. Each metric passes on its own (intersection-union).
     """
 
     spec = NodeSpec(
         type="compare_paired",
         title="Compare paired",
         category="stats",
-        description="McNemar + Holm: candidate vs baseline on the same items.",
+        description="Non-inferiority: candidate at most margin worse than baseline, same items.",
         inputs=[
             Port(name="baseline", type=PortType.SCORES, multiple=True),
             Port(name="candidate", type=PortType.SCORES, multiple=True),
@@ -57,7 +60,11 @@ class ComparePairedNode(Node):
             paired_base[name] = [base_scores.passed[item] for item in items]
             paired_cand[name] = [cand_scores.passed[item] for item in items]
 
-        gate = ReleaseGate(alpha=self.config.alpha, min_n_paired=self.config.min_n)
+        gate = ReleaseGate(
+            alpha=self.config.alpha,
+            min_n_paired=self.config.min_n,
+            margin=self.config.margin,
+        )
         first_metric = next(iter(baseline))
         return {
             "comparison": Comparison(

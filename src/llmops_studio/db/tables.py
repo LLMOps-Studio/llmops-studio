@@ -9,6 +9,7 @@ from typing import Any, ClassVar
 
 from sqlalchemy import (
     JSON,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -46,6 +47,11 @@ class RunRow(Base):
     # Written by the executor while the run executes; a run without a
     # fresh heartbeat lost its worker.
     heartbeat_at: Mapped[datetime | None]
+    # The saved workflow version the run started from; empty for an unsaved
+    # workflow and for a gate.
+    workflow_version_id: Mapped[int | None] = mapped_column(
+        ForeignKey("workflow_versions.id", ondelete="SET NULL"), index=True
+    )
 
     nodes: Mapped[list["NodeRunRow"]] = relationship(
         back_populates="run",
@@ -149,6 +155,20 @@ class MembershipRow(Base):
     role: Mapped[str] = mapped_column(String(20))
 
 
+class ProjectRow(Base):
+    """A workspace of agents, datasets and prompts. Stage 1 has one: the
+    "personal" project that the migration creates."""
+
+    __tablename__ = "projects"
+
+    PERSONAL: ClassVar[str] = "personal"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    slug: Mapped[str] = mapped_column(String(64), unique=True)
+    name: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime]
+
+
 class AgentRow(Base):
     __tablename__ = "agents"
     __table_args__ = (UniqueConstraint("team_id", "slug"),)
@@ -157,6 +177,9 @@ class AgentRow(Base):
     team_id: Mapped[int] = mapped_column(
         ForeignKey("teams.id", ondelete="CASCADE"), index=True
     )
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), index=True
+    )
     slug: Mapped[str] = mapped_column(String(64))
     type: Mapped[str] = mapped_column(String(20), index=True)
     description: Mapped[str] = mapped_column(Text, default="")
@@ -164,6 +187,8 @@ class AgentRow(Base):
         ForeignKey("users.id", ondelete="SET NULL")
     )
     on_call: Mapped[str] = mapped_column(String(200), default="")
+    # GateSettings: the dataset version and the tightened thresholds.
+    gate_settings: Mapped[dict[str, Any] | None]
     created_at: Mapped[datetime]
 
 
@@ -211,10 +236,141 @@ class GateRunRow(Base):
     verdict: Mapped[str | None] = mapped_column(String(20))
     # GateSummary of the finished run: rates, latency and checks.
     summary: Mapped[dict[str, Any] | None]
+    # Provider, upstream model and digest of each model, dataset and corpus
+    # sha256 when the gate started; its hash is part of the reuse key.
+    resolved: Mapped[dict[str, Any] | None]
+    resolved_hash: Mapped[str | None] = mapped_column(String(64), index=True)
     created_by: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )
     created_at: Mapped[datetime] = mapped_column(index=True)
+
+
+class AssetRow(Base):
+    """A dataset or a corpus of a project. Its content is in its versions."""
+
+    __tablename__ = "assets"
+    __table_args__ = (UniqueConstraint("project_id", "kind", "name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(20), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime]
+
+
+class AssetVersionRow(Base):
+    """An immutable file of an asset, stored under its sha256."""
+
+    __tablename__ = "asset_versions"
+    __table_args__ = (
+        UniqueConstraint("asset_id", "number"),
+        UniqueConstraint("asset_id", "sha256"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    asset_id: Mapped[int] = mapped_column(
+        ForeignKey("assets.id", ondelete="CASCADE"), index=True
+    )
+    number: Mapped[int]
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    media_type: Mapped[str] = mapped_column(String(10))
+    size_bytes: Mapped[int]
+    # Rows of a JSONL file; None for a document.
+    rows: Mapped[int | None]
+    # Keys that every row has; empty for a document.
+    fields: Mapped[list[str]] = mapped_column(JSON)
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime]
+
+
+class PromptRow(Base):
+    __tablename__ = "prompts"
+    __table_args__ = (UniqueConstraint("project_id", "name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime]
+
+
+class PromptVersionRow(Base):
+    """An immutable prompt text. The same text gives the same version."""
+
+    __tablename__ = "prompt_versions"
+    __table_args__ = (
+        UniqueConstraint("prompt_id", "number"),
+        UniqueConstraint("prompt_id", "content_hash"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    prompt_id: Mapped[int] = mapped_column(
+        ForeignKey("prompts.id", ondelete="CASCADE"), index=True
+    )
+    number: Mapped[int]
+    system: Mapped[str] = mapped_column(Text, default="")
+    template: Mapped[str] = mapped_column(Text)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime]
+
+
+class WorkflowRow(Base):
+    """A saved Studio workflow of a project."""
+
+    __tablename__ = "workflows"
+    __table_args__ = (UniqueConstraint("project_id", "name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime]
+
+
+class WorkflowVersionRow(Base):
+    """An immutable workflow. The same workflow gives the same version; the
+    node positions (layout) are not part of its hash."""
+
+    __tablename__ = "workflow_versions"
+    __table_args__ = (
+        UniqueConstraint("workflow_id", "number"),
+        UniqueConstraint("workflow_id", "content_hash"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workflow_id: Mapped[int] = mapped_column(
+        ForeignKey("workflows.id", ondelete="CASCADE"), index=True
+    )
+    number: Mapped[int]
+    yaml: Mapped[str] = mapped_column(Text)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    layout: Mapped[dict[str, Any]] = mapped_column(JSON)
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime]
 
 
 class AuditRow(Base):
@@ -231,3 +387,18 @@ class AuditRow(Base):
     target: Mapped[str] = mapped_column(String(200))
     reason: Mapped[str] = mapped_column(Text, default="")
     detail: Mapped[dict[str, Any]]
+
+
+class ProviderPriceRow(Base):
+    """The price of one provider per 1M tokens, set by a platform admin.
+    No row: the price is 0 and no cost is shown."""
+
+    __tablename__ = "provider_prices"
+
+    provider: Mapped[str] = mapped_column(String(64), primary_key=True)
+    input_per_million: Mapped[float] = mapped_column(Float, default=0.0)
+    output_per_million: Mapped[float] = mapped_column(Float, default=0.0)
+    updated_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    updated_at: Mapped[datetime]

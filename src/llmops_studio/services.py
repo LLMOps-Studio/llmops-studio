@@ -5,18 +5,28 @@ a run executes with the same catalog, store, finishers and events in both.
 """
 
 from llmops_studio.agents import RegistryService
+from llmops_studio.assets import UploadStorage
+from llmops_studio.assets.service import AssetService
 from llmops_studio.audit import AuditLog
 from llmops_studio.auth import AccessPolicy, AuthService
 from llmops_studio.catalog import DatasetCatalog, PromptCatalog
 from llmops_studio.client.gateway import GatewayChatClient
+from llmops_studio.client.lab_directory import LabDirectory
 from llmops_studio.client.labs import LabClient
 from llmops_studio.config.settings import StudioConfig
 from llmops_studio.db import Database
 from llmops_studio.engine import NodeCatalog
 from llmops_studio.fleet import FleetService
-from llmops_studio.gates import GateService, SuiteStore
+from llmops_studio.gates import (
+    GateService,
+    GateSettingsService,
+    InputResolver,
+    SuiteStore,
+)
 from llmops_studio.nodes import StudioCatalog
 from llmops_studio.observability import ObservabilityService
+from llmops_studio.prompts import PromptStore
+from llmops_studio.providers import GatewayAdminClient, ProviderService
 from llmops_studio.runs import (
     CeleryLauncher,
     InlineLauncher,
@@ -29,6 +39,7 @@ from llmops_studio.runs import (
     ValkeyEventBroker,
 )
 from llmops_studio.system import SystemStatusService
+from llmops_studio.workflows import WorkflowStore
 
 
 class StudioServices:
@@ -45,6 +56,7 @@ class StudioServices:
                 "chat_client": self.chat_client,
                 "lab_client": self.lab_client,
                 "datasets_dir": self.config.datasets_dir,
+                "uploads_dir": self.config.uploads_dir,
             }
         )
         self.database = Database(self.config.database_url)
@@ -55,17 +67,38 @@ class StudioServices:
         self.store = RunStore(self.database)
         self.broker = self._broker()
         self.runner = RunRunner(self.catalog, self.store, self.broker)
-        self.runs = RunService(self.catalog, self.store, self._launcher())
+        self.labs = LabDirectory.from_env()
+        self.runs = RunService(self.catalog, self.store, self._launcher(), self.labs)
         self.suites = SuiteStore(self.config.suites_dir, self.config.datasets_dir)
+        self.gate_settings = GateSettingsService(
+            self.database, self.policy, self.suites
+        )
         self.gates = GateService(
-            self.database, self.policy, self.suites, self.runs, self.runner
+            self.database,
+            self.policy,
+            self.suites,
+            self.runs,
+            self.runner,
+            self.gate_settings,
+            InputResolver(self.chat_client, self.suites),
         )
         self.datasets = DatasetCatalog(self.suites, self.config.datasets_dir)
         self.prompts = PromptCatalog(self.database, self.policy)
+        self.prompt_store = PromptStore(self.database, self.policy)
+        self.workflows = WorkflowStore(self.database, self.policy)
+        self.storage = UploadStorage(self.config.uploads_dir)
+        self.assets = AssetService(
+            self.database, self.policy, self.storage, self.suites
+        )
         self.observability = ObservabilityService(self.chat_client, self.store)
         self.fleet = FleetService(self.database, self.policy, self.gates)
+        self.gateway_admin = GatewayAdminClient.from_env()
+        self.providers = ProviderService(
+            self.database, self.policy, self.gateway_admin, self.chat_client
+        )
+        self.runs.pricing = self.providers
         self.system = SystemStatusService(
-            self.config.executor, self.chat_client, self.store
+            self.config.executor, self.chat_client, self.store, self.labs
         )
 
     @property
@@ -76,6 +109,7 @@ class StudioServices:
         await self.runs.stop()
         await self.chat_client.close()
         await self.lab_client.close()
+        await self.gateway_admin.close()
         await self.broker.close()
         await self.database.close()
 

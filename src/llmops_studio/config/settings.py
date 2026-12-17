@@ -14,6 +14,9 @@ class StudioConfig(BaseModel):
     # Folder that dataset_loader reads from; paths outside it are refused.
     datasets_dir: str = "datasets"
     suites_dir: str = "suites"
+    # Uploaded datasets and corpora, one file per sha256. studio-core and
+    # the workers must see the same folder.
+    uploads_dir: str = "uploads"
     # True behind HTTPS: the browser then sends the cookies only over TLS.
     cookie_secure: bool = False
     # The first platform admin, created at start when no user exists.
@@ -34,6 +37,7 @@ class StudioConfig(BaseModel):
         if datasets_dir := os.getenv("STUDIO_DATASETS_DIR"):
             config.datasets_dir = datasets_dir
         config.suites_dir = os.getenv("STUDIO_SUITES_DIR", config.suites_dir)
+        config.uploads_dir = os.getenv("STUDIO_UPLOADS_DIR", config.uploads_dir)
         config.cookie_secure = os.getenv("STUDIO_COOKIE_SECURE", "").lower() in {
             "1",
             "true",

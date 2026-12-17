@@ -181,9 +181,16 @@ class TestCatalog:
             "report",
             "code_review",
             "schema_extract",
+            "schema_probe",
             "memory_chat",
+            "memory_consistency",
+            "prompt_run",
             "prompt_evaluate",
             "rag_benchmark",
+            "retrieve",
+            "faithfulness",
+            "code_review_set",
+            "findings_scorer",
         }
         for node in described:
             assert node["config_schema"]["type"] == "object"

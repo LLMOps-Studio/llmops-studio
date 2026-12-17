@@ -10,7 +10,7 @@ from llmops_studio.agents import VersionSpec
 from llmops_studio.engine import Workflow, WorkflowEdge, WorkflowNode
 from llmops_studio.errors import NotFoundError
 
-from .models import Suite
+from .models import GateSettings, Suite
 
 
 class SuiteStore:
@@ -33,13 +33,49 @@ class SuiteStore:
             return []
         return sorted(path.stem for path in self._suites.glob("*.yaml"))
 
+    @staticmethod
+    def resolve(suite: Suite, settings: GateSettings, sha256: str | None) -> Suite:
+        """The suite with an agent's settings: its dataset and thresholds."""
+        data = suite.model_dump(mode="json")
+        if sha256 is not None:
+            data["dataset"]["sha256"] = sha256
+        for name, value in settings.rates.items():
+            data["checks"][name] = {"min_ci_lower": value}
+        if settings.p95_max_s is not None:
+            data["checks"]["latency"] = {"p95_max_s": settings.p95_max_s}
+        return Suite.model_validate(data)
+
+    @staticmethod
+    def required_fields(suite: Suite) -> list[str]:
+        fields = list(suite.dataset.fields)
+        if suite.dataset.expected_field:
+            fields.append(suite.dataset.expected_field)
+        return fields
+
+    def dataset_sha256(self, suite: Suite) -> str | None:
+        """sha256 of the dataset of a suite: the uploaded version, or the
+        bytes of the file in git. None when the file is missing."""
+        if suite.dataset.sha256 is not None:
+            return suite.dataset.sha256
+        root = self._datasets.resolve()
+        dataset = (root / suite.dataset.path).resolve()
+        if dataset.is_relative_to(root) and dataset.is_file():
+            return hashlib.sha256(dataset.read_bytes()).hexdigest()
+        return None
+
     def suite_hash(self, suite: Suite) -> str:
-        """Hash of the suite and of its dataset file: a change of either
-        makes earlier gate results stale."""
+        """Hash of the suite and of its dataset: a change of either makes
+        earlier gate results stale. An uploaded dataset is named by its
+        sha256; a suite file by its bytes."""
         digest = hashlib.sha256()
-        digest.update(
-            json.dumps(suite.model_dump(mode="json"), sort_keys=True).encode()
-        )
+        data = suite.model_dump(mode="json")
+        if data["dataset"].get("sha256") is None:
+            # Hashes of suites without uploads stay as they were.
+            data["dataset"].pop("sha256", None)
+        digest.update(json.dumps(data, sort_keys=True).encode())
+        if suite.dataset.sha256 is not None:
+            digest.update(suite.dataset.sha256.encode())
+            return digest.hexdigest()
         root = self._datasets.resolve()
         dataset = (root / suite.dataset.path).resolve()
         if dataset.is_relative_to(root) and dataset.is_file():
@@ -74,6 +110,7 @@ class SuiteCompiler:
             "dataset_loader",
             {
                 "path": suite.dataset.path,
+                "sha256": suite.dataset.sha256,
                 "expected_field": suite.dataset.expected_field,
                 "fields": suite.dataset.fields,
             },
@@ -88,6 +125,13 @@ class SuiteCompiler:
                 if threshold is not None:
                     thresholds[name] = threshold.min_ci_lower
                     self._edge(f"schema.{name}", "gate.rates")
+        if suite.review:
+            for name in ("security_recall", "finding_precision"):
+                threshold = getattr(checks, name)
+                if threshold is not None:
+                    thresholds[name] = threshold.min_ci_lower
+                    self._edge(f"candidate_findings.{name}", "gate.rates")
+                    self._edge(f"candidate_findings.{name}", "report.rates")
         if checks.match is not None:
             thresholds["match"] = checks.match.min_ci_lower
             self._edge("candidate_match.rate", "gate.rates")
@@ -107,7 +151,11 @@ class SuiteCompiler:
             self._node(
                 "compare",
                 "compare_paired",
-                {"alpha": checks.vs_baseline.alpha, "min_n": suite.min_n.paired},
+                {
+                    "alpha": checks.vs_baseline.alpha,
+                    "margin": checks.vs_baseline.margin,
+                    "min_n": suite.min_n.paired,
+                },
             )
             self._edge("baseline_match.scores", "compare.baseline")
             self._edge("candidate_match.scores", "compare.candidate")
@@ -148,14 +196,25 @@ class SuiteCompiler:
             "prompt_template",
             spec.prompt.model_dump(),
         )
+        # A review suite reviews each item with the review lab; its node keeps
+        # the id of the generate step, so the latency check reads it alike.
         self._node(
             f"{prefix}_generate",
-            "generate",
-            {"reruns": suite.reruns, "concurrency": suite.concurrency},
+            "code_review_set" if suite.review else "generate",
+            (
+                {"concurrency": suite.concurrency}
+                if suite.review
+                else {"reruns": suite.reruns, "concurrency": suite.concurrency}
+            ),
         )
         self._edge("dataset.dataset", f"{prefix}_generate.dataset")
         self._edge(f"{prefix}_model.model", f"{prefix}_generate.model")
         self._edge(f"{prefix}_prompt.prompt", f"{prefix}_generate.prompt")
+        if suite.review:
+            self._node(f"{prefix}_findings", "findings_scorer", {})
+            self._edge(
+                f"{prefix}_generate.predictions", f"{prefix}_findings.predictions"
+            )
         if suite.scorer is not None:
             self._node(
                 f"{prefix}_match",

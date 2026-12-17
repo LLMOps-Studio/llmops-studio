@@ -1,5 +1,6 @@
 """Workflow runs: records, API models and the service that starts them."""
 
+from .compare import RunComparer
 from .events import (
     BrokerObserver,
     InMemoryEventBroker,
@@ -9,10 +10,24 @@ from .events import (
 )
 from .finisher import RunFinisher
 from .launcher import CeleryLauncher, InlineLauncher, RunLauncher
-from .models import NodeRunRecord, RunAccepted, RunRecord, RunRequest, RunSummary
+from .models import (
+    MetricPair,
+    MetricValue,
+    ModelUsage,
+    NodeRunRecord,
+    RunAccepted,
+    RunComparison,
+    RunRecord,
+    RunRequest,
+    RunSummary,
+    RunUsage,
+    SettingDiff,
+    VersionSpecDraft,
+)
 from .recorder import RunRecorder
 from .runner import RunRunner
 from .service import RunService
+from .spec_draft import VersionSpecDrafter
 from .store import RunStore
 from .stream import RunEventStream
 
@@ -21,8 +36,13 @@ __all__ = [
     "CeleryLauncher",
     "InMemoryEventBroker",
     "InlineLauncher",
+    "MetricPair",
+    "MetricValue",
+    "ModelUsage",
     "NodeRunRecord",
     "RunAccepted",
+    "RunComparer",
+    "RunComparison",
     "RunEventBroker",
     "RunEventStream",
     "RunFinisher",
@@ -34,6 +54,10 @@ __all__ = [
     "RunService",
     "RunStore",
     "RunSummary",
+    "RunUsage",
+    "SettingDiff",
     "Subscription",
     "ValkeyEventBroker",
+    "VersionSpecDraft",
+    "VersionSpecDrafter",
 ]

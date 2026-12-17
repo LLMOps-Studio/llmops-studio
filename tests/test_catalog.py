@@ -46,7 +46,7 @@ class TestPrompts:
     def test_versions_with_the_same_prompt_share_an_entry(self, gates):
         gates.version("good")
         gates.version("bad")
-        prompts = gates.users["viewer"].get("/api/v1/prompts").json()
+        prompts = gates.users["viewer"].get("/api/v1/prompts/in-use").json()
         assert len(prompts) == 1
         assert prompts[0]["name"] == "triage"
         assert prompts[0]["variables"] == ["text"]
@@ -59,7 +59,7 @@ class TestPrompts:
             "prompt": {"name": "triage", "template": "Classify: {text} as {{json}}"},
         }
         gates.admin.post(AGENT + "/versions", json=spec)
-        prompts = gates.admin.get("/api/v1/prompts").json()
+        prompts = gates.admin.get("/api/v1/prompts/in-use").json()
         assert len(prompts) == 2
         assert {tuple(p["variables"]) for p in prompts} == {("text",)}
 
@@ -70,7 +70,7 @@ class TestPrompts:
         )
         outsider = TestClient(gates.admin.app)
         StudioTestClient.sign_in(outsider, "outsider", PASSWORD)
-        assert outsider.get("/api/v1/prompts").json() == []
+        assert outsider.get("/api/v1/prompts/in-use").json() == []
 
 
 METRICS = """

@@ -123,7 +123,7 @@ class TestSuites:
         catalog = StudioCatalog.build({"chat_client": None, "datasets_dir": "."})
         spec = VersionSpec(model="m", prompt={"name": "p", "template": "{text}"})
 
-        assert store.names() == ["chat", "extraction", "rag"]
+        assert store.names() == ["chat", "code", "extraction", "rag"]
         for name in store.names():
             suite = store.load(name)
             for baseline in (spec, None):

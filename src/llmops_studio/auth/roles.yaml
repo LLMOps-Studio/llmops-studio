@@ -17,6 +17,8 @@ roles:
       - version.stage_candidate
       - gate.run
       - run.create
+      # Datasets, corpora and prompts of the project.
+      - asset.write
   lead:
     extends: engineer
     permissions:
@@ -25,9 +27,11 @@ roles:
       - version.promote
       - version.retire
 
-# Only platform admins: user management, team creation, the audit log and
-# gate overrides (with a reason, written to the audit log).
+# Only platform admins: user management, team creation, the audit log,
+# gate overrides (with a reason, written to the audit log) and the
+# providers of the gateway (egress allowlist, token prices).
 admin_only:
+  - platform.admin
   - user.manage
   - team.create
   - audit.read

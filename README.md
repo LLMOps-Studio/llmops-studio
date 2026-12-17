@@ -35,7 +35,7 @@
 | Agent registry | Each version is immutable and has a content hash of model, prompt, tools and params. Stages: `dev`, `candidate`, `production`, `retired`. |
 | Release gates | A suite runs the agent version on a dataset and compares the result with the production version. The verdict is `PASS`, `FAIL`, `NOT_ENOUGH_DATA` or `ERROR`. |
 | Promotion rule | Only a lead can promote a version to production, and only when its latest gate verdict is `PASS`. An admin override needs a reason and goes to the audit log. |
-| Change detection | The same version, baseline and suite (with its dataset bytes) reuse the earlier result. `force` runs the gate again. |
+| Change detection | The same version, baseline, suite (with its dataset bytes) and resolved inputs reuse the earlier result. A gate records the provider, upstream model and Ollama digest of each model, the dataset and corpus sha256 and the saved prompt (`resolved`). After `ollama pull` changes a digest, the gate runs again. `force` runs the gate again. |
 | CI | The `llmops gate` CLI and a composite GitHub Action. Exit code 0 passes, 1 blocks, 2 is an error. |
 | Execution | Runs execute in the API process (development) or in Celery workers on Valkey (platform). A nightly job runs the gates of production versions. A reaper closes runs whose worker stopped. |
 
@@ -132,7 +132,7 @@ scorer: {name: contains}
 checks:
   match: {min_ci_lower: 0.70}       # lower bound of the confidence interval
   latency: {p95_max_s: 10}
-  vs_baseline: {alpha: 0.05}        # significance test against production
+  vs_baseline: {margin: 0.05, alpha: 0.05}  # at most 5 points worse than the baseline
 ```
 
 | Suite | Agent type | Dataset |
@@ -140,8 +140,18 @@ checks:
 | `extraction` | `extraction` | 40 items |
 | `rag` | `rag` | 40 items |
 | `chat` | `chat` | 40 items |
+| `code` | `code` | 50 Python snippets: 34 with security issues on 36 known lines, 16 clean |
 
-`scripts/build_suite_data.py` makes the datasets from a fixed seed.
+`scripts/build_suite_data.py` makes the datasets from a fixed seed. `scripts/make_code_suite.py` makes the `code` dataset.
+
+**Code review suite.** A suite with `review: true` does not generate answers. The review lab reviews each snippet (field `code`) with the model of the version. The prompt of the version goes to the lab as the rules of the team (`instructions`). The expected output of an item is its security lines, e.g. `"4,9"`; empty means clean code. `findings_scorer` gives two rates. Only findings of medium or high severity count, and a finding counts for a line at most one line away:
+
+- `security_recall`: the expected lines that a security finding names.
+- `finding_precision`: the security findings that name an expected line.
+
+A failed review names no line, so its lines count as missed. bandit, pylint and the AST check run in each review, so the rates measure the whole reviewer, not the model alone. The suite has no baseline comparison.
+
+**Comparison with the baseline.** `vs_baseline` is a non-inferiority test on the same items. For each metric, the studio calculates the difference p_candidate − p_baseline and its one-sided lower bound at level 1 − alpha (Newcombe's paired score interval). The check passes when the lower bound is at least −margin. It fails when the observed difference is −margin or worse. When the observed difference is better than −margin but the interval is too wide, the result is `NOT_ENOUGH_DATA`, and `n_needed` gives the approximate number of items that is enough. Each metric must pass (intersection-union), so there is no multiplicity correction. The McNemar p-value is in the details for information.
 
 The studio compiles a suite into a normal workflow and runs it. The gate node of the workflow gives the verdict:
 
@@ -152,7 +162,11 @@ The studio compiles a suite into a normal workflow and runs it. The gate node of
 | `NOT_ENOUGH_DATA` | The sample is too small for the checks to decide. |
 | `ERROR` | The run stopped before the gate node. |
 
-The suite hash includes the bytes of the dataset. Thus a change to the data runs the gate again. A nightly job runs the gate of each production version at `STUDIO_NIGHTLY_HOUR_UTC`.
+The suite hash includes the bytes of the dataset. Thus a change to the data runs the gate again.
+
+**Gate settings of an agent.** A lead can give an agent its own suite, an uploaded dataset version and stricter thresholds (`PUT {agent}/gate-settings`). A threshold can only go up, and a p95 limit only down; a looser value gets HTTP 422. An uploaded dataset must have the fields of the suite. The suite hash then includes the sha256 of the uploaded version and the changed thresholds, so a gate after a change does not reuse an earlier result.
+
+**Datasets and prompts of a project.** Uploads are immutable: every change is a new version, stored once under its sha256 in `STUDIO_UPLOADS_DIR`. A JSONL dataset is UTF-8, at most 10 MB and 20,000 rows, one JSON object per line; a corpus is a PDF or a text file of at most 10 MB. Stage 1 has one project, `personal`; migration 0005 creates it. A nightly job runs the gate of each production version at `STUDIO_NIGHTLY_HOUR_UTC`.
 
 ## CLI: llmops gate
 
@@ -235,16 +249,32 @@ All paths start with `/api/v1`. `{agent}` is `/teams/{team}/agents/{agent}` and 
 | `GET, POST /teams` | `team.read` / admin | Teams. |
 | `PUT, DELETE /teams/{team}/members/{username}` | `team.members` | Team members and roles. |
 | `GET, POST /teams/{team}/agents`, `GET {agent}` | `agent.read` / `agent.create` | Agents. |
-| `GET, POST {agent}/versions`, `GET {version}` | `version.read` / `version.create` | Versions. |
+| `GET, POST {agent}/versions`, `GET {version}` | `version.read` / `version.create` | Versions. A spec can refer to a saved prompt version (`prompt_ref`), a corpus version (`corpus_ref`, sha256), RAG settings (`rag`) and a judge model (`judge`). Empty fields do not change the content hash. A version shows its latest stage decision with the note and the admin override mark. |
 | `POST {version}/stage` | by stage | Stage change. |
 | `GET, POST {version}/gates`, `GET /gates`, `GET /gates/{id}` | `gate.read` / `gate.run` | Gate runs with their rates, latency and checks. |
+| `GET /gates/{id}` usage | `gate.read` | A gate run also gives `usage`: the tokens of each model of its run and their cost, and the latency with time to first token (TTFT) and tokens per second. |
+| `GET /gates/compare?a=&b=` | `gate.read` | Two gate runs: the spec fields that differ and the results side by side. A warning when the suites differ. |
 | `GET /fleet` | `agent.read` | Production and candidate versions with their latest gate. |
 | `GET /suites`, `GET /suites/{name}` | signed in | Suite names, a parsed suite with its hash. |
-| `GET /system/status`, `GET /models` | signed in | Gateway, executor and run queue; models of the gateway. |
+| `GET /system/status`, `GET /models` | signed in | Gateway, executor, run queue and the labs of the deployment (`installed`, `healthy`, compose profile); models of the gateway. |
+| `GET /admin/providers`, `PUT /admin/egress` | admin (`platform.admin`) | Providers of the gateway with the API key status (never the key) and the egress allowlist. A change of the allowlist goes to the gateway and to the audit log (`gateway.egress`). |
+| `GET, PUT /admin/prices` | admin (`platform.admin`) | Price per 1M input and output tokens of each provider. No price: 0, and no cost is shown. Audit: `provider.prices`. |
 | `GET /datasets`, `GET /datasets/sample?path=` | signed in | Dataset files with item count, sha256 and the suites that read them; the first rows of one file. |
-| `GET /prompts` | `version.read` | The prompts of the agent versions, with their variables and the versions that use them. |
+| `GET, POST /assets`, `GET /assets/{id}` | signed in / `asset.write` | Datasets (JSONL) and corpora (PDF, TXT) of the project with their versions. `POST` is a multipart upload; it gives version 1. |
+| `POST /assets/{id}/versions`, `POST /assets/{id}/rows` | `asset.write` | A new version from a file, or from edited rows. The same content gives the existing version (`created: false`). |
+| `GET /assets/{id}/versions/{n}/rows` | signed in | The rows of one dataset version. |
+| `GET /assets/{id}/versions/{n}/file` | signed in | The stored file of one version. |
+| `POST /assets/{id}/rows:append` | `asset.write` | A new dataset version: the rows of the latest version, then the new rows (e.g. bad memory turns for the golden set). |
+| `GET, POST /prompts`, `GET /prompts/{id}`, `POST /prompts/{id}/versions` | signed in / `asset.write` | The prompt store: saved prompts with immutable versions and the agent versions that use each. |
+| `GET /prompts/{id}/diff?base=&head=` | signed in | Line diff of the system text and the template of two versions. |
+| `GET /prompts/in-use` | `version.read` | The prompts in the specs of agent versions. |
+| `GET, PUT {agent}/gate-settings` | `agent.read` / `agent.update` | The suite, dataset version and stricter thresholds of the agent's gates. |
 | `GET /observability` | signed in | Latency p50/p95/p99, TTFT, tokens and rejections per key and model, from the gateway metrics. |
-| `POST /runs`, `GET /runs`, `GET /runs/{id}` | `run.create` / `run.read` | Workflow runs. |
+| `POST /runs`, `GET /runs?workflow_id=`, `GET /runs/{id}` | `run.create` / `run.read` | Workflow runs. A run with `workflow_version_id` belongs to that saved workflow version; the workflow must be the same as the version. A run with a node of a lab that the deployment does not run gets 422 before it starts. `GET /runs/{id}` gives `usage`: tokens per model (generate nodes and the RAG judge) and the cost. |
+| `GET /runs/{id}/version-spec` | `run.read` | An agent version spec from the model, prompt and RAG nodes of a run. `missing` names the parts that the run does not have; `choices` lists the values of a grid. |
+| `GET /runs/compare?a=&b=` | `run.read` | Two runs side by side: config differences of the nodes with the same id, rates with interval and n, latency p50/p95 with n, TTFT p50/p95 and tokens per second, gate verdicts and lab numbers. |
+| `GET, POST /workflows`, `GET /workflows/{id}` | signed in / `run.create` | Saved Studio workflows with their versions. |
+| `POST /workflows/{id}/versions`, `GET /workflows/{id}/versions/{n}` | `run.create` / signed in | A new version (the same workflow gives the existing one; node positions alone do not make a version); one version with its YAML and layout. |
 | `GET /runs/{id}/events` | `run.read` | Server-sent events of a run. |
 | `GET /nodes`, `POST /workflows/validate` | signed in | Node catalog, workflow check. |
 | `GET /health`, `GET /metrics` (no prefix) | | Liveness, Prometheus metrics. |
@@ -265,9 +295,11 @@ Swagger UI is at `/docs`. Click **Authorize** and paste an API key: a bearer key
 | `STUDIO_EXECUTOR` | `inline` | `inline` or `celery`. |
 | `VALKEY_URL` | `redis://localhost:6379/0` | Celery broker and run events. |
 | `STUDIO_NIGHTLY_HOUR_UTC` | `2` | Hour of the nightly gates. |
-| `STUDIO_SUITES_DIR`, `STUDIO_DATASETS_DIR` | `suites`, `datasets` | Suite files and datasets. |
+| `STUDIO_SUITES_DIR`, `STUDIO_DATASETS_DIR` | `suites`, `datasets` | Suite files and their datasets (in git). |
+| `STUDIO_UPLOADS_DIR` | `uploads` | Uploaded datasets and corpora, one file per sha256. studio-core and the workers must share it. |
 | `GATEWAY_URL` | `OLLAMA_HOST`, else `http://localhost:8080` | URL of llmops-gateway. |
-| `REVIEW_LAB_URL`, `MEMORY_LAB_URL`, `SCHEMA_LAB_URL`, `PROMPT_LAB_URL`, `RAG_LAB_URL` | `http://<lab service>:8000` | URLs of the lab services for the lab nodes. |
+| `REVIEW_LAB_URL`, `MEMORY_LAB_URL`, `SCHEMA_LAB_URL`, `PROMPT_LAB_URL`, `RAG_LAB_URL` | `http://<lab service>:8000` | URLs of the lab services for the lab nodes. A lab whose host name does not resolve is not installed: its compose profile does not run. |
+| `GATEWAY_ADMIN_KEY_FILE` | | A file with `LLM_API_KEY=<admin key>`, for the Providers page. Only studio-core needs it. |
 | `CORS_ALLOWED_ORIGINS` | `localhost:5173`, `localhost:3000` | Origins of the UI. |
 
 ### Database migrations
@@ -285,15 +317,26 @@ alembic revision --autogenerate --rev-id 0004 -m "add column x"
 
 A lab node sends one request to a lab service and gives the JSON answer on its `lab_result` output. The studio does not import the labs. Each lab runs as its own service. The node config is the request body, thus the canvas makes the form from the config schema.
 
-| Node type | Lab | Request |
-|---|---|---|
-| `code_review` | review-lab | `POST /review` |
-| `schema_extract` | schema-lab | `POST /extract` |
-| `memory_chat` | memory-lab | `POST /chat` |
-| `prompt_evaluate` | promptops-lab | `POST /evaluate` |
-| `rag_benchmark` | rag-benchmark-lab | `POST /benchmark` |
+The labs also run alone: the UI lab pages call them directly, without a workflow. A lab node is the same lab call as a step of a multi-step workflow.
 
-If the lab does not answer, or answers with an error status, the node fails. The error message names the lab and the request.
+| Node type | Lab | Request | Answer model |
+|---|---|---|---|
+| `code_review` | review-lab | `POST /review` | `ReviewReport`: summary and findings with `source` (bandit, pylint, ast, llm) |
+| `schema_extract` | schema-lab | `POST /extract` | `Extraction` |
+| `schema_probe` | schema-lab | `POST /probe/empty-input` | `ProbeReport`: refusal rate on texts with no data |
+| `memory_chat` | memory-lab | `POST /chat` | `ChatTurn` |
+| `memory_consistency` | memory-lab | `POST /consistency` | `ConsistencyReport` |
+| `prompt_run` | promptops-lab | `POST /run` | `PromptRunReport`: outputs and determinism |
+| `prompt_evaluate` | promptops-lab | `POST /evaluate` | `PromptEvaluation` |
+| `rag_benchmark` | rag-benchmark-lab | `POST /benchmark` | `RagBenchmarkReport` |
+| `retrieve` | rag-benchmark-lab | `POST /retrieve` | A dataset: each item gets the top-k chunks of a corpus in its `context` field |
+| `code_review_set` | review-lab | `POST /review` per item | Predictions: the findings of each item as JSON (the `code` suite) |
+
+The node fails when the lab does not answer, answers with an error status, or gives an answer without the fields of its answer model (`nodes/lab_results.py`). The error message names the lab and the request. Other fields of the answer stay in the result.
+
+**RAG as separate steps.** `retrieve` → `generate` → `faithfulness` is a RAG pipeline on the canvas. `retrieve` needs `corpus_sha256` (an uploaded corpus version), `chunk_size`, `chunk_overlap` and `top_k`. A prompt template uses `{context}` and `{question}`. `faithfulness` asks a judge model that you pick (`judge_model`) if the context supports each answer, yes or no. It gives a rate with its Wilson interval. A failed judge call counts as not supported. The calls of the judge are on its `judgements` output, so the run counts their tokens apart from the model under test.
+
+`rag_benchmark` takes the document as `raw_text` or as `corpus_sha256`, an uploaded corpus version. The node reads the corpus from `STUDIO_UPLOADS_DIR`. The text of a PDF comes from the lab's `POST /extract-document`.
 
 ## Tests
 

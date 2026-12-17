@@ -1,14 +1,20 @@
 """Suites (gate profiles as code) and gate run records."""
 
+import hashlib
+import json
 from datetime import datetime
-from typing import Any
+from typing import Any, ClassVar
 
 from llmops_common.eval.scorer_models import ScorerConfig
 from pydantic import BaseModel, Field, model_validator
 
+from llmops_studio.runs.models import MetricPair, RunUsage
+
 
 class SuiteDataset(BaseModel):
     path: str
+    # An uploaded dataset version: the gate reads this file, not ``path``.
+    sha256: str | None = None
     expected_field: str | None = None
     fields: list[str] = Field(default_factory=list)
 
@@ -22,17 +28,35 @@ class LatencyThreshold(BaseModel):
 
 
 class PairedSettings(BaseModel):
-    alpha: float = Field(default=0.05, gt=0.0, lt=1.0)
+    """Non-inferiority against the baseline: the candidate may be at most
+    ``margin`` worse (one-sided lower bound at level 1 - alpha)."""
+
+    margin: float = Field(default=0.05, ge=0.0, lt=1.0)
+    alpha: float = Field(default=0.05, gt=0.0, lt=0.5)
 
 
 class SuiteChecks(BaseModel):
     """Each check that is set here runs; each needs a threshold."""
+
+    RATES: ClassVar[tuple[str, ...]] = (
+        "json_valid",
+        "schema_valid",
+        "enum_valid",
+        "match",
+        "determinism",
+        "security_recall",
+        "finding_precision",
+    )
 
     json_valid: RateThreshold | None = None
     schema_valid: RateThreshold | None = None
     enum_valid: RateThreshold | None = None
     match: RateThreshold | None = None
     determinism: RateThreshold | None = None
+    # Review suites: expected security lines that a finding names, and
+    # security findings that name an expected line.
+    security_recall: RateThreshold | None = None
+    finding_precision: RateThreshold | None = None
     latency: LatencyThreshold | None = None
     vs_baseline: PairedSettings | None = None
 
@@ -52,6 +76,9 @@ class Suite(BaseModel):
     dataset: SuiteDataset
     scorer: ScorerConfig | None = None
     json_schema: dict[str, Any] | None = None
+    # True: the review lab reviews each item (dataset field "code") with
+    # the model and prompt of the version, instead of a generate step.
+    review: bool = False
     reruns: int = Field(default=1, ge=1, le=10)
     concurrency: int = Field(default=4, ge=1, le=64)
     checks: SuiteChecks
@@ -71,6 +98,25 @@ class Suite(BaseModel):
             raise ValueError("vs_baseline compares the match scores; set match")
         if checks.determinism is not None and self.reruns < 2:
             raise ValueError("the determinism check needs reruns of 2 or more")
+        review_checks = (checks.security_recall, checks.finding_precision)
+        if any(review_checks) and not self.review:
+            raise ValueError("security_recall and finding_precision need review: true")
+        if self.review and (
+            self.scorer is not None
+            or self.json_schema is not None
+            or checks.match is not None
+            or checks.determinism is not None
+            or checks.vs_baseline is not None
+        ):
+            raise ValueError(
+                "a review suite has no scorer, json_schema, match, determinism "
+                "or vs_baseline: its checks are security_recall, "
+                "finding_precision and latency"
+            )
+        if self.review and not self.dataset.expected_field:
+            raise ValueError(
+                "a review suite needs dataset.expected_field (the security lines)"
+            )
         return self
 
     @property
@@ -102,6 +148,11 @@ class LatencySummary(BaseModel):
     n: int
     p50: float
     p95: float
+    tokens_per_s: float | None = None
+    # Time to the first token, of the calls that report it.
+    ttft_n: int = 0
+    ttft_p50: float | None = None
+    ttft_p95: float | None = None
 
 
 class CheckSummary(BaseModel):
@@ -111,6 +162,10 @@ class CheckSummary(BaseModel):
     n: int
     observed: float | None = None
     threshold: float | None = None
+    # Paired check: the observed difference p_candidate - p_baseline, and
+    # about how many items would decide a NOT_ENOUGH_DATA result.
+    difference: float | None = None
+    n_needed: int | None = None
 
 
 class GateSummary(BaseModel):
@@ -119,6 +174,39 @@ class GateSummary(BaseModel):
     rates: list[RateSummary]
     latency: LatencySummary | None
     checks: list[CheckSummary]
+
+
+class ResolvedModel(BaseModel):
+    """What a model name meant when a gate ran."""
+
+    name: str
+    provider: str | None = None
+    # The provider's model name behind an alias; the name itself otherwise.
+    upstream: str | None = None
+    # Ollama's digest of the weights: it changes with `ollama pull`.
+    digest: str | None = None
+
+
+class ResolvedInputs(BaseModel):
+    """The inputs of a gate as they were when it ran.
+
+    Two gates with the same version, suite and resolved inputs give the same
+    result, so the later one may reuse the earlier one. A new digest of the
+    same model name is a new input.
+    """
+
+    candidate: ResolvedModel
+    baseline: ResolvedModel | None = None
+    judge: ResolvedModel | None = None
+    dataset_sha256: str | None = None
+    corpus_sha256: str | None = None
+    prompt_ref: int | None = None
+
+    def content_hash(self) -> str:
+        canonical = json.dumps(
+            self.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 class GateRunRecord(BaseModel):
@@ -133,8 +221,38 @@ class GateRunRecord(BaseModel):
     created_at: datetime
     # True when a result for the same inputs was reused (change detection).
     reused: bool = False
+    # None for gates from before the inputs were recorded.
+    resolved: ResolvedInputs | None = None
     # None while the gate runs, or when it stopped before the gate node.
     summary: GateSummary | None = None
+    # Tokens and cost of the model calls of the gate run (one gate only).
+    usage: RunUsage | None = None
+
+
+class GateSettings(BaseModel):
+    """What an agent changes in the suite of its type. It can only make
+    the gate stricter: a threshold that loosens the suite is refused."""
+
+    # The suite of the agent's gates; empty: the suite named like its type.
+    suite: str = ""
+    # An uploaded dataset version instead of the suite's own file.
+    dataset_version_id: int | None = None
+    # Rate check -> min_ci_lower, at least the suite's value.
+    rates: dict[str, float] = Field(default_factory=dict)
+    # At most the suite's value.
+    p95_max_s: float | None = Field(default=None, gt=0)
+
+
+class GateSettingsView(BaseModel):
+    suite: str
+    settings: GateSettings
+    # The thresholds of the suite file, to show next to the settings.
+    suite_rates: dict[str, float]
+    suite_p95_max_s: float | None
+    # Fields that a dataset of this suite needs.
+    required_fields: list[str]
+    # "name@number" of the uploaded dataset, or the suite's file path.
+    dataset: str
 
 
 class SuiteDetail(BaseModel):
@@ -142,3 +260,22 @@ class SuiteDetail(BaseModel):
     # Hash of the suite and its dataset: gate results are bound to it.
     suite_hash: str
     suite: Suite
+
+
+class SpecDiff(BaseModel):
+    """A field of the version spec that differs between two gates."""
+
+    field: str
+    a: Any = None
+    b: Any = None
+
+
+class GateComparison(BaseModel):
+    """Two gate runs side by side: their version specs and their results."""
+
+    a: GateRunRecord
+    b: GateRunRecord
+    spec: list[SpecDiff]
+    metrics: list[MetricPair]
+    # Set when the gates ran different suites: the numbers are not comparable.
+    warning: str | None = None
