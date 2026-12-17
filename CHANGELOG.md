@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.0 (Stage 4: fleet, run queue and project quotas)
+
+### Added
+- Run queue: a new run is `queued`. The queue starts runs within `STUDIO_MAX_RUNNING` and `STUDIO_MAX_RUNNING_PER_PROJECT`, first for the project with the fewest running runs. `GET /api/v1/runs/queue`.
+- Nightly check: a gate runs only for a production version whose inputs changed or whose last gate is older than `STUDIO_NIGHTLY_MAX_AGE_DAYS`. Reports at `/api/v1/revalidation/nights`; `GET /api/v1/revalidation/preview` lists the versions that the next check runs.
+- A gate run has `trigger` (`manual`, `ci`, `nightly`) and `changes` (the inputs that differ from the last gate).
+- `corpus_ref` and the gate settings can name a corpus or dataset: the gate reads its official version, else its latest.
+- Project quotas: daily model requests and tokens (`PUT /api/v1/admin/projects/{slug}/quota`, `GET /api/v1/projects/{slug}/quota`). Over the limit: HTTP 429 `quota_exceeded` and audit `quota.exceeded`.
+- `/api/v1/fleet`: filters `agent_type` and `verdict`, pages (`offset`, `limit`) and the header `X-Total-Count`.
+- Demo: `STUDIO_DEMO_FLEET=N` loads N agents with a gate each on `STUDIO_DEMO_FLEET_MODEL` (default `mock`).
+
+### Changed
+- Migration 0013: `runs.launched_at`, gate run `trigger` and `changes`, nightly reports, project quotas and daily use.
+- Only the queue moves a run from `queued` to `running`.
+
+### Fixed
+- SQLite uses WAL and waits up to 30 seconds for a write lock, so parallel writes do not fail with "database is locked".
+
 ## 0.3.0 (Stage 3: teams, projects and project roles)
 
 ### Added

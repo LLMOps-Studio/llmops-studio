@@ -7,7 +7,7 @@ from sqlalchemy import update
 from llmops_studio.db.tables import GateRunRow
 
 NIGHTS = "/api/v1/revalidation/nights"
-PENDING = "/api/v1/revalidation/preview"
+PREVIEW = "/api/v1/revalidation/preview"
 
 
 class NightlyStudio:
@@ -77,7 +77,7 @@ class TestNight:
     def test_a_changed_suite_is_pending_and_runs(self, tmp_path):
         with GateStudio.open(tmp_path) as gates:
             studio = NightlyStudio(gates, tmp_path)
-            assert gates.admin.get(PENDING).json() == []
+            assert gates.admin.get(PREVIEW).json() == []
             text = studio.suite_file.read_text(encoding="utf-8")
             studio.suite_file.write_text(
                 text.replace(
@@ -85,7 +85,7 @@ class TestNight:
                 ),
                 encoding="utf-8",
             )
-            pending = gates.admin.get(PENDING, params={"project": "support"}).json()
+            pending = gates.admin.get(PREVIEW, params={"project": "support"}).json()
             report = studio.night()
             history = studio.history()
         assert [p["version"] for p in pending] == ["support/triage@v1"]
@@ -94,6 +94,19 @@ class TestNight:
         assert entry["outcome"] == "ran"
         assert entry["reason"].startswith("suite ")
         assert [c["field"] for c in history[0]["changes"]] == ["suite"]
+
+    def test_a_new_model_digest_is_listed_and_runs(self, tmp_path):
+        """S16: ``ollama pull`` gives the model a new digest."""
+        with GateStudio.open(tmp_path) as gates:
+            studio = NightlyStudio(gates, tmp_path)
+            gates.studio.gates.resolver.gateway.digests["good"] = "sha256:ccc"
+            preview = gates.users["viewer"].get(PREVIEW).json()
+            report = studio.night()
+        assert [c["field"] for c in preview[0]["changes"]] == ["candidate.digest"]
+        assert preview[0]["changes"][0]["after"] == "sha256:ccc"
+        entry = report["entries"][0]
+        assert entry["outcome"] == "ran"
+        assert entry["reason"].startswith("candidate.digest ")
 
 
 class TestReports:

@@ -22,6 +22,7 @@
 - [CLI: llmops gate](#cli-llmops-gate)
 - [GitHub Action](#github-action)
 - [Run execution](#run-execution)
+- [Nightly check, run queue and quotas](#nightly-check-run-queue-and-quotas)
 - [API](#api)
 - [Configuration](#configuration)
 - [Lab nodes](#lab-nodes)
@@ -42,7 +43,9 @@
 | Promotion rule | Only a lead can promote a version to production, and only when its latest gate verdict is `PASS`. An admin override needs a reason and goes to the audit log. |
 | Change detection | The same version, baseline, suite (with its dataset bytes) and resolved inputs reuse the earlier result. A gate records the provider, upstream model and Ollama digest of each model, the dataset and corpus sha256 and the saved prompt (`resolved`). After `ollama pull` changes a digest, the gate runs again. `force` runs the gate again. |
 | CI | The `llmops gate` CLI and a composite GitHub Action. Exit code 0 passes, 1 blocks, 2 is an error. |
-| Execution | Runs execute in the API process (development) or in Celery workers on Valkey (platform). A nightly job runs the gates of production versions. A reaper closes runs whose worker stopped. |
+| Execution | Runs execute in the API process (development) or in Celery workers on Valkey (platform). A queue starts the runs within a limit for the stack and a limit for each project. A reaper closes runs whose worker stopped. |
+| Nightly check | Each night the production versions are checked again. A gate runs only when an input changed (model digest, suite, dataset, corpus, prompt) or the last gate is old. The report tells why each gate ran. |
+| Quotas | An admin can set a daily limit of model requests and tokens for each project. Over the limit, a new run, gate or lab call gets HTTP 429. |
 
 ## Role in LLMOps Studio
 
@@ -218,7 +221,9 @@ The suite hash includes the bytes of the dataset. Thus a change to the data runs
 
 **Gate settings of an agent.** A lead can give an agent its own suite, an uploaded dataset version and stricter thresholds (`PUT {agent}/gate-settings`). A threshold can only go up, and a p95 limit only down; a looser value gets HTTP 422. An uploaded dataset must have the fields of the suite. The suite hash then includes the sha256 of the uploaded version and the changed thresholds, so a gate after a change does not reuse an earlier result.
 
-**Datasets and prompts of a project.** Uploads are immutable: every change is a new version, stored once under its sha256 in `STUDIO_UPLOADS_DIR`. A JSONL dataset is UTF-8, at most 10 MB and 20,000 rows, one JSON object per line; a corpus is a PDF or a text file of at most 10 MB. Stage 1 has one project, `personal`; migration 0005 creates it. A nightly job runs the gate of each production version at `STUDIO_NIGHTLY_HOUR_UTC`.
+**Datasets and prompts of a project.** Uploads are immutable: every change is a new version, stored once under its sha256 in `STUDIO_UPLOADS_DIR`. A JSONL dataset is UTF-8, at most 10 MB and 20,000 rows, one JSON object per line; a corpus is a PDF or a text file of at most 10 MB. Stage 1 has one project, `personal`; migration 0005 creates it. The nightly check runs the gates of production versions whose inputs changed (see [Nightly check, run queue and quotas](#nightly-check-run-queue-and-quotas)).
+
+**Datasets and corpora by name.** A version can name its corpus (`corpus_ref: hr-handbook`), and the gate settings can name a dataset (`dataset: refund-golden`). The gate then reads the official version of that asset, else its latest version, and writes its sha256 in `resolved`. A sha256 in `corpus_ref` always reads that one version.
 
 ## CLI: llmops gate
 
@@ -292,6 +297,22 @@ While a run executes, its worker writes a heartbeat every 30 seconds. Every 5 mi
 
 If a stopped worker sends its result after the reaper closed the run, the studio does not record the result.
 
+## Nightly check, run queue and quotas
+
+**Run queue.** A new run gets the status `queued`. The queue starts it when the stack has fewer than `STUDIO_MAX_RUNNING` running runs and its project has fewer than `STUDIO_MAX_RUNNING_PER_PROJECT`. A value of 0 means no limit. When more projects wait, the queue starts first the run of the project with the fewest running runs, then the oldest run. Thus one project with many runs does not stop the other projects. The queue starts runs when a run ends, at start of the API and with the reaper. `GET /runs/queue` gives the waiting runs with their place.
+
+**Nightly check.** At `STUDIO_NIGHTLY_HOUR_UTC` the studio checks each production version. It resolves the inputs of the gate again and compares them with the `resolved` of the last gate:
+
+| Result | When |
+|---|---|
+| `ran` | An input changed: model provider, upstream model or Ollama digest, suite, dataset sha256, corpus sha256 or saved prompt. Or the version has no gate yet, or its last gate is older than `STUDIO_NIGHTLY_MAX_AGE_DAYS`. The new gate has `trigger: nightly` and `changes` (each input with its value before and after). |
+| `skipped` | The inputs did not change. The last result stays. |
+| `error` | The gate could not start, for example over the quota. |
+
+`GET /revalidation/preview` lists the versions that the next check will run, with the changes. An admin can start a check at once with `POST /revalidation/nights`.
+
+**Project quotas.** An admin sets the daily limits of a project with `PUT /admin/projects/{slug}/quota` (`requests_per_day`, `tokens_per_day`; `null` is no limit). A run adds its model calls and tokens when it ends; a lab call adds one request. When a limit is used, a new run, gate or lab call gets HTTP 429 (`quota_exceeded`), and the audit log gets `quota.exceeded`. The counts reset at 00:00 UTC.
+
 ## API
 
 All paths start with `/api/v1`. `{agent}` is `/agents/{agent}?project=<project>` and `{version}` is `{agent}/versions/{n}`. The old address `/teams/{team}/agents/{agent}` also works: it goes to the team's project.
@@ -306,12 +327,16 @@ All paths start with `/api/v1`. `{agent}` is `/agents/{agent}?project=<project>`
 | `PUT, DELETE /teams/{team}/members/{username}` | `team.members` | Team members and roles. |
 | `GET, POST /projects`, `GET, PATCH /projects/{slug}` | signed in / `project.write` | Projects that you see, with counts of agents, datasets, corpora, prompts and workflows. `PATCH` renames or archives. |
 | `GET, POST /agents`, `GET {agent}` | `agent.read` / `agent.create` | Agents. |
-| `GET, POST {agent}/versions`, `GET {version}` | `version.read` / `version.create` | Versions. A spec can refer to a saved prompt version (`prompt_ref`), a corpus version (`corpus_ref`, sha256), RAG settings (`rag`) and a judge model (`judge`). Empty fields do not change the content hash. A version shows its latest stage decision with the note and the admin override mark. |
+| `GET, POST {agent}/versions`, `GET {version}` | `version.read` / `version.create` | Versions. A spec can refer to a saved prompt version (`prompt_ref`), a corpus version (`corpus_ref`, sha256 or name), RAG settings (`rag`) and a judge model (`judge`). Empty fields do not change the content hash. A version shows its latest stage decision with the note and the admin override mark. |
 | `POST {version}/stage` | by stage | Stage change. |
 | `GET, POST {version}/gates`, `GET /gates`, `GET /gates/{id}` | `gate.read` / `gate.run` | Gate runs with their rates, latency and checks. |
 | `GET /gates/{id}` usage | `gate.read` | A gate run also gives `usage`: the tokens of each model of its run and their cost, and the latency with time to first token (TTFT) and tokens per second. |
 | `GET /gates/compare?a=&b=` | `gate.read` | Two gate runs: the spec fields that differ and the results side by side. A warning when the suites differ. |
-| `GET /fleet` | `agent.read` | Production and candidate versions with their latest gate. |
+| `GET /fleet` | `agent.read` | Production and candidate versions with their latest gate. Filters: `agent_type`, `verdict` (`none`: no gate), `offset`, `limit` (at most 500). The header `X-Total-Count` gives the number of all matching versions. |
+| `GET /runs/queue` | `run.read` | The waiting runs with their place in the queue. |
+| `GET /revalidation/nights`, `GET /revalidation/nights/{id}`, `POST /revalidation/nights` | `gate.read` / admin | Nightly checks and their reports: for each production version, `ran`, `skipped` or `error`, the reason and the gate. `POST` starts a check at once. |
+| `GET /revalidation/preview?project=` | `gate.read` | Production versions whose inputs differ now from their last gate. |
+| `GET /projects/{slug}/quota`, `PUT /admin/projects/{slug}/quota` | `agent.read` / admin | The daily limits of a project and its use today. |
 | `GET /suites`, `GET /suites/{name}` | signed in | Suite names, a parsed suite with its hash. |
 | `GET /system/status`, `GET /models` | signed in | Gateway, executor, run queue and the labs of the deployment (`installed`, `healthy`, compose profile); models of the gateway. |
 | `GET /admin/providers`, `PUT /admin/egress` | admin (`platform.admin`) | Providers of the gateway with the API key status (never the key) and the egress allowlist. A change of the allowlist goes to the gateway and to the audit log (`gateway.egress`). |
@@ -355,7 +380,11 @@ Swagger UI is at `/docs`. Click **Authorize** and paste an API key: a bearer key
 | `STUDIO_COOKIE_SECURE` | `false` | Set `true` behind HTTPS. |
 | `STUDIO_EXECUTOR` | `inline` | `inline` or `celery`. |
 | `VALKEY_URL` | `redis://localhost:6379/0` | Celery broker and run events. |
-| `STUDIO_NIGHTLY_HOUR_UTC` | `2` | Hour of the nightly gates. |
+| `STUDIO_NIGHTLY_HOUR_UTC` | `2` | Hour of the nightly check. |
+| `STUDIO_NIGHTLY_MAX_AGE_DAYS` | `7` | The nightly check runs a gate older than this, also with no changed input. |
+| `STUDIO_MAX_RUNNING` | `4` | Runs of the whole stack at one time (0: no limit). |
+| `STUDIO_MAX_RUNNING_PER_PROJECT` | `2` | Runs of one project at one time (0: no limit). |
+| `STUDIO_DEMO_FLEET`, `STUDIO_DEMO_FLEET_MODEL` | `0`, `mock` | The demo loads this number of fleet agents, each with a gate on this model. |
 | `STUDIO_SUITES_DIR`, `STUDIO_DATASETS_DIR` | `suites`, `datasets` | Suite files and their datasets (in git). |
 | `STUDIO_UPLOADS_DIR` | `uploads` | Uploaded datasets and corpora, one file per sha256. studio-core and the workers must share it. |
 | `GATEWAY_URL` | `OLLAMA_HOST`, else `http://localhost:8080` | URL of llmops-gateway. |
