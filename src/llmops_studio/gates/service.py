@@ -157,7 +157,7 @@ class GateService(RunFinisher):
                 project_id=project_id,
             )
             record = await self._record(session, row)
-        self._runs.launch(run_id)
+        await self._runs.launch(run_id)
         return record
 
     async def pending_changes(

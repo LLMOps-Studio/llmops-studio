@@ -58,6 +58,9 @@ class WorkerJobs:
         services = StudioServices(self._config)
         try:
             closed = await services.runner.reap(self.SILENT_FOR, self.WAITING_FOR)
+            # A lost dispatch (a worker that stopped after a run) is made
+            # up here: queued runs that fit the limits start.
+            await services.queue.dispatch()
         finally:
             await services.close()
         if closed:

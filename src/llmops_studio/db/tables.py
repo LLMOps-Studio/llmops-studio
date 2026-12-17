@@ -49,6 +49,8 @@ class RunRow(Base):
     # Written by the executor while the run executes; a run without a
     # fresh heartbeat lost its worker.
     heartbeat_at: Mapped[datetime | None]
+    # When the queue gave the run to an executor; None while it is queued.
+    launched_at: Mapped[datetime | None]
     # The saved workflow version the run started from; empty for an unsaved
     # workflow and for a gate.
     workflow_version_id: Mapped[int | None] = mapped_column(

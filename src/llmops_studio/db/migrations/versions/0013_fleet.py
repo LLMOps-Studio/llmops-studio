@@ -17,6 +17,10 @@ depends_on = None
 
 # Alembic calls the module-level upgrade() and downgrade() of each revision.
 def upgrade() -> None:
+    with op.batch_alter_table("runs") as table:
+        table.add_column(
+            sa.Column("launched_at", sa.DateTime(timezone=True), nullable=True)
+        )
     with op.batch_alter_table("gate_runs") as table:
         table.add_column(
             sa.Column("trigger", sa.String(20), nullable=False, server_default="manual")
@@ -109,3 +113,5 @@ def downgrade() -> None:
     with op.batch_alter_table("gate_runs") as table:
         table.drop_column("changes")
         table.drop_column("trigger")
+    with op.batch_alter_table("runs") as table:
+        table.drop_column("launched_at")

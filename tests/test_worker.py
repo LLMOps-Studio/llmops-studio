@@ -1,5 +1,4 @@
 import asyncio
-import shutil
 from datetime import UTC, datetime, timedelta
 
 import fakeredis
@@ -150,6 +149,8 @@ class TestRecovery:
                 RunRequest(workflow=LOADER_ONLY),
                 gates.project_id(),
             )
+            # An executor took it; then the process stopped.
+            gates.admin.portal.call(gates.studio.store.claim, run_id)
             closed = gates.admin.portal.call(gates.studio.runner.recover, "stopped")
             record = gates.admin.get(f"/api/v1/runs/{run_id}").json()
             assert number == 1
@@ -178,6 +179,7 @@ class RunAges:
                 .values(
                     heartbeat_at=now - heartbeat_ago if heartbeat_ago else None,
                     created_at=now - age,
+                    launched_at=now - age,
                 )
             )
 
@@ -186,12 +188,16 @@ class TestReaper:
     SILENT = timedelta(minutes=3)
     WAITING = timedelta(hours=24)
 
-    def prepare(self, gates) -> str:
-        return gates.admin.portal.call(
+    def prepare(self, gates, launch: bool = True) -> str:
+        """A recorded run; ``launch``: the queue gave it to an executor."""
+        run_id = gates.admin.portal.call(
             gates.studio.runs.prepare,
             RunRequest(workflow=LOADER_ONLY),
             gates.project_id(),
         )
+        if launch:
+            gates.admin.portal.call(gates.studio.store.claim, run_id)
+        return run_id
 
     def test_only_runs_of_lost_workers_are_closed(self, tmp_path):
         with GateStudio.open(tmp_path) as gates:
@@ -202,11 +208,14 @@ class TestReaper:
             portal.call(ages.set, alive, timedelta(seconds=20), timedelta(minutes=20))
             portal.call(ages.set, queued, None, timedelta(hours=2))
             portal.call(ages.set, forgotten, None, timedelta(days=2))
+            # Still in the studio queue: no executor has it, so it is not lost.
+            waiting = self.prepare(gates, launch=False)
+            portal.call(ages.set, waiting, None, timedelta(days=2))
 
             closed = portal.call(gates.studio.runner.reap, self.SILENT, self.WAITING)
             status = {
                 run_id: gates.admin.get(f"/api/v1/runs/{run_id}").json()["status"]
-                for run_id in (lost, alive, queued, forgotten)
+                for run_id in (lost, alive, queued, forgotten, waiting)
             }
         assert closed == 2
         assert status == {
@@ -214,6 +223,7 @@ class TestReaper:
             alive: "running",
             queued: "running",
             forgotten: "failed",
+            waiting: "queued",
         }
 
     def test_reaped_gate_gets_error_and_a_late_result_is_dropped(

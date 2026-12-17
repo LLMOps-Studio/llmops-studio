@@ -131,3 +131,23 @@ class VersionSpecDraft(BaseModel):
     spec: dict[str, Any]
     missing: list[str]
     choices: dict[str, list[Any]]
+
+
+class QueuedRunRow(BaseModel):
+    """A queued run as the store reads it."""
+
+    run_id: str
+    project_id: int
+    workflow: str
+    created_at: datetime
+
+
+class QueuedRun(BaseModel):
+    """A run that waits for a free place; position 1 starts next (the
+    order can change: the queue gives each project its turn)."""
+
+    run_id: str
+    project: str
+    workflow: str
+    position: int
+    created_at: datetime

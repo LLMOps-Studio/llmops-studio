@@ -39,6 +39,7 @@ from llmops_studio.runs import (
     InMemoryEventBroker,
     RunEventBroker,
     RunLauncher,
+    RunQueue,
     RunRunner,
     RunService,
     RunStore,
@@ -76,8 +77,15 @@ class StudioServices:
         self.broker = self._broker()
         self.runner = RunRunner(self.catalog, self.store, self.broker)
         self.labs = LabDirectory.from_env()
+        launcher = self._launcher()
+        self.queue = RunQueue(
+            self.store,
+            launcher,
+            self.config.max_running,
+            self.config.max_running_per_project,
+        )
         self.runs = RunService(
-            self.catalog, self.store, self._launcher(), self.labs, self.policy
+            self.catalog, self.store, launcher, self.labs, self.policy, self.queue
         )
         self.suites = SuiteStore(self.config.suites_dir, self.config.datasets_dir)
         self.gate_settings = GateSettingsService(
@@ -92,6 +100,8 @@ class StudioServices:
             self.gate_settings,
             InputResolver(self.chat_client, self.suites),
         )
+        # After the gates: a run's verdict is written before the next starts.
+        self.runner.add_finisher(self.queue)
         self.datasets = DatasetCatalog(self.suites, self.config.datasets_dir)
         self.prompts = PromptCatalog(self.database, self.policy)
         self.prompt_store = PromptStore(self.database, self.policy)

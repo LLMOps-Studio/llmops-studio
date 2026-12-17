@@ -152,6 +152,8 @@ class StudioApp(StudioServices):
             closed = await self.runner.recover("studio-core stopped during the run")
             if closed:
                 logger.warning("closed %d run(s) left by the last process", closed)
+            # Queued runs of the last process start now.
+            await self.queue.dispatch()
         try:
             yield
         finally:

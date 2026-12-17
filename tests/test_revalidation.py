@@ -28,16 +28,16 @@ class NightlyStudio:
         return self.gates.admin.get(f"{NIGHTS}/{response.json()['id']}").json()
 
     def age_gates(self, days: int) -> None:
-        async def older() -> None:
-            async with self.gates.studio.database.session() as session:
-                async with session.begin():
-                    await session.execute(
-                        update(GateRunRow).values(
-                            created_at=datetime.now(UTC) - timedelta(days=days)
-                        )
-                    )
+        self.gates.admin.portal.call(self._age_gates, days)
 
-        self.gates.admin.portal.call(older)
+    async def _age_gates(self, days: int) -> None:
+        database = self.gates.studio.database
+        async with database.session() as session, session.begin():
+            await session.execute(
+                update(GateRunRow).values(
+                    created_at=datetime.now(UTC) - timedelta(days=days)
+                )
+            )
 
     def history(self) -> list[dict]:
         return self.gates.admin.get(f"{AGENT}/versions/{self.number}/gates").json()
@@ -80,7 +80,9 @@ class TestNight:
             assert gates.admin.get(PENDING).json() == []
             text = studio.suite_file.read_text(encoding="utf-8")
             studio.suite_file.write_text(
-                text.replace("match: {min_ci_lower: 0.6}", "match: {min_ci_lower: 0.7}"),
+                text.replace(
+                    "match: {min_ci_lower: 0.6}", "match: {min_ci_lower: 0.7}"
+                ),
                 encoding="utf-8",
             )
             pending = gates.admin.get(PENDING, params={"project": "support"}).json()

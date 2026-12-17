@@ -5,6 +5,7 @@ from fastapi.responses import StreamingResponse
 
 from llmops_studio.auth import Authenticator
 from llmops_studio.runs import (
+    QueuedRun,
     RunAccepted,
     RunComparison,
     RunEventStream,
@@ -42,6 +43,10 @@ class RunRoutes:
             self.compare,
             methods=["GET"],
             response_model=RunComparison,
+        )
+        # Before "/{run_id}": "queue" is not a run id.
+        self.router.add_api_route(
+            "/queue", self.queue, methods=["GET"], response_model=list[QueuedRun]
         )
         self.router.add_api_route(
             "/{run_id}", self.get_run, methods=["GET"], response_model=RunRecord
@@ -82,6 +87,13 @@ class RunRoutes:
         principal = await self._auth.principal(request)
         ids = await self._service.project_ids(principal, project)
         return await self._service.list(limit, workflow_id, ids)
+
+    async def queue(
+        self, request: Request, project: str | None = None
+    ) -> list[QueuedRun]:
+        """Queued runs of ``?project=`` (without it, of every project that
+        the user reads) with their place in the whole queue."""
+        return await self._service.queued(await self._auth.principal(request), project)
 
     async def compare(
         self, request: Request, a: str = Query(), b: str = Query()

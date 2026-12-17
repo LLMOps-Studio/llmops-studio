@@ -33,7 +33,8 @@ class RunEventStream:
         try:
             record = await self._store.get(run_id)
             yield self._format("snapshot", record.model_dump_json())
-            if record.status is not RunStatus.RUNNING:
+            # A queued run keeps the stream open: its events come later.
+            if record.status not in (RunStatus.QUEUED, RunStatus.RUNNING):
                 return
             while True:
                 event = await subscription.next(self.KEEPALIVE_S)

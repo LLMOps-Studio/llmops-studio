@@ -15,6 +15,7 @@ from .models import (
     MetricValue,
     ModelUsage,
     NodeRunRecord,
+    QueuedRun,
     RunAccepted,
     RunComparison,
     RunRecord,
@@ -24,6 +25,7 @@ from .models import (
     SettingDiff,
     VersionSpecDraft,
 )
+from .queue import RunQueue
 from .recorder import RunRecorder
 from .runner import RunRunner
 from .service import RunService
@@ -40,6 +42,7 @@ __all__ = [
     "MetricValue",
     "ModelUsage",
     "NodeRunRecord",
+    "QueuedRun",
     "RunAccepted",
     "RunComparer",
     "RunComparison",
@@ -47,6 +50,7 @@ __all__ = [
     "RunEventStream",
     "RunFinisher",
     "RunLauncher",
+    "RunQueue",
     "RunRecord",
     "RunRecorder",
     "RunRequest",

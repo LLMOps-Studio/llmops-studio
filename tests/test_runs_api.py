@@ -60,7 +60,7 @@ class RunPoller:
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
             run = client.get(f"/api/v1/runs/{run_id}").json()
-            if run["status"] != "running":
+            if run["status"] not in ("queued", "running"):
                 return run
             time.sleep(0.02)
         raise AssertionError(f"run {run_id} did not finish in {timeout_s} s")
