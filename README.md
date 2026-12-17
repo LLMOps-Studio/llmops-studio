@@ -2,7 +2,7 @@
 
 > Part of **[LLMOps Studio](https://github.com/LLMOps-Studio/llmops-platform)**: an on-prem station that measures LLM reliability with statistics and blocks bad releases in CI.
 
-**The control plane: teams, an agent registry with immutable versions, and release gates that block a bad agent version before production.**
+**The control plane: projects, teams, an agent registry with immutable versions, and release gates that block a bad agent version before production.**
 
 > **Language note.** This README uses ASD-STE100 Simplified Technical English: short sentences, active voice, one meaning for each word.
 
@@ -30,6 +30,8 @@
 
 | Area | Function |
 |---|---|
+| Projects | Personal and team projects. A user sees only their personal projects and the projects of their teams. Agents, datasets, prompts, workflows and runs belong to one project. |
+| Golden sets from traces | Upload a JSONL, Langfuse or OTel (OTLP JSON) trace file. Map the fields, review the candidate rows and accept them into a dataset as one new version. |
 | Sign-in | argon2id passwords. Browser session in an httpOnly cookie with CSRF protection. API keys for CI and scripts. |
 | Access | Team roles `viewer`, `engineer` and `lead` in `roles.yaml`. Platform admins. An audit log of all changes. |
 | Agent registry | Each version is immutable and has a content hash of model, prompt, tools and params. Stages: `dev`, `candidate`, `production`, `retired`. |
@@ -95,15 +97,45 @@ Roles apply to one team. A role includes the permissions of the roles below it.
 | `viewer` | Read the team, agents, versions, gates and runs. |
 | `engineer` | `viewer`, and: make agents and versions, move a version to `candidate`, start gates and runs. |
 | `lead` | `engineer`, and: change agents and team members, promote to `production`, retire versions. |
-| Platform admin | All teams. Users, teams, the audit log, gate overrides. |
+| Platform admin | Users, teams, the audit log, gate overrides. An admin sees a team project only as a member of the team. |
+
+## Projects
+
+A project holds agents, datasets, corpora, prompts, workflows and runs. There are two kinds:
+
+| Kind | Owner | Who sees it |
+|---|---|---|
+| Personal | One user | That user only. The first sign-in makes one (`<username>-personal`). A user with no team works here. |
+| Team | One team | The members of the team, with their team role. A new team gets a team project with the slug of the team. |
+
+- A project that you do not see answers 404, also when you know its address.
+- A request selects the project with `?project=<slug>`. A list without it shows all projects that you see. A write without it goes to your personal project. `?project=*` is all projects.
+- The same name can be in two projects. A gate setting, a `prompt_ref` or a `corpus_ref` of another project gets 422 or 404. A run reads only the files of its own project.
+- An archived project keeps its data and refuses writes (409). There is no delete.
+- The last lead of a team cannot leave the team or lose the lead role (409). Add a new lead first.
+
+## Golden sets from traces
+
+Studio does not connect to live traffic. You export traces from your tool and upload the file.
+
+| Format | What Studio reads |
+|---|---|
+| `jsonl` | One JSON object per line. Messages from `messages` or `input`, the answer from `output` or `answer`. Every key is in `source`. |
+| `langfuse` | A Langfuse export (JSON list or JSONL) of traces or observations: `id`, `input`, `output`, `metadata`, `timestamp`. |
+| `otel` | OTLP JSON (`resourceSpans`). Only GenAI spans: `gen_ai.input.messages` / `gen_ai.output.messages`, or the older `gen_ai.user.message` / `gen_ai.choice` events and `gen_ai.prompt.*` attributes. |
+
+1. **Upload** (`POST /imports`). Limits: UTF-8, 10 MB, 20,000 records. Studio skips a record that it cannot read and gives its position.
+2. **Map** (`PUT /imports/{id}/mapping`): dataset field ← path. Paths: `last_user`, `first_user`, `system`, `output`, `model`, `trace_id`, `metadata.<key>`, `source.<key>`. The mapping makes candidate rows. A trace is a candidate only one time in a project.
+3. **Review** (`PATCH /candidates/{id}`): edit a row, or reject it.
+4. **Accept** (`POST /imports/{id}/accept`): the rows go into a dataset as one new version. A row with an empty expected field cannot be accepted: a person writes the expected answer.
 
 Edit `src/llmops_studio/auth/roles.yaml` to change the permissions of a role.
 
 ## Agent registry
 
-An agent belongs to a team and has a type: `extraction`, `rag` or `chat`. The type selects the default gate suite.
+An agent belongs to a project and has a type: `extraction`, `rag`, `chat` or `code`. The type selects the default gate suite.
 
-A version is the spec of an agent: model, prompt, tools and params. You cannot change a version. A different spec makes a new version. The same spec gives the same content hash, and the registry returns the version that exists. A reference looks like `support/refund-bot@v3`.
+A version is the spec of an agent: model, prompt, tools and params. You cannot change a version. A different spec makes a new version. The same spec gives the same content hash, and the registry returns the version that exists. A reference looks like `<project>/<agent>@vN`, for example `support/refund-bot@v3`. A team project has the slug of its team, so the references of Stage 1 do not change.
 
 ```mermaid
 stateDiagram-v2
@@ -176,11 +208,15 @@ The CLI needs only `httpx`, `pyyaml` and `pydantic`.
 export STUDIO_URL=http://localhost:8000 STUDIO_API_KEY=lst_...
 llmops gate support/refund-bot --spec agent.yaml --suite chat
 llmops gate support/refund-bot@v3 --format json --output report.json
+llmops gate refund-bot@v3 --project support
 ```
+
+The target is `team/agent[@vN]` (the project of the team) or, with `--project`, `agent[@vN]`.
 
 | Option | Default | Function |
 |---|---|---|
-| `--spec` | | Register this spec first (`team/agent` target). |
+| `--project` | | The project of the agent. With a `team/agent` target, it selects one of the team's projects. |
+| `--spec` | | Register this spec first (target without `@vN`). |
 | `--suite` | agent type | Suite name. |
 | `--baseline` | `production` | `production`, a version number, or `none`. |
 | `--force` | off | Do not reuse an earlier result. |
@@ -238,7 +274,7 @@ If a stopped worker sends its result after the reaper closed the run, the studio
 
 ## API
 
-All paths start with `/api/v1`. `{agent}` is `/teams/{team}/agents/{agent}` and `{version}` is `{agent}/versions/{n}`.
+All paths start with `/api/v1`. `{agent}` is `/agents/{agent}?project=<project>` and `{version}` is `{agent}/versions/{n}`. The old address `/teams/{team}/agents/{agent}` also works: it goes to the team's project.
 
 | Method and path | Permission | Function |
 |---|---|---|
@@ -248,7 +284,8 @@ All paths start with `/api/v1`. `{agent}` is `/teams/{team}/agents/{agent}` and 
 | `GET, POST /users`, `GET /audit` | admin | Users, audit log. |
 | `GET, POST /teams` | `team.read` / admin | Teams. |
 | `PUT, DELETE /teams/{team}/members/{username}` | `team.members` | Team members and roles. |
-| `GET, POST /teams/{team}/agents`, `GET {agent}` | `agent.read` / `agent.create` | Agents. |
+| `GET, POST /projects`, `GET, PATCH /projects/{slug}` | signed in / `project.write` | Projects that you see, with counts of agents, datasets, corpora, prompts and workflows. `PATCH` renames or archives. |
+| `GET, POST /agents`, `GET {agent}` | `agent.read` / `agent.create` | Agents. |
 | `GET, POST {agent}/versions`, `GET {version}` | `version.read` / `version.create` | Versions. A spec can refer to a saved prompt version (`prompt_ref`), a corpus version (`corpus_ref`, sha256), RAG settings (`rag`) and a judge model (`judge`). Empty fields do not change the content hash. A version shows its latest stage decision with the note and the admin override mark. |
 | `POST {version}/stage` | by stage | Stage change. |
 | `GET, POST {version}/gates`, `GET /gates`, `GET /gates/{id}` | `gate.read` / `gate.run` | Gate runs with their rates, latency and checks. |
@@ -268,7 +305,11 @@ All paths start with `/api/v1`. `{agent}` is `/teams/{team}/agents/{agent}` and 
 | `GET, POST /prompts`, `GET /prompts/{id}`, `POST /prompts/{id}/versions` | signed in / `asset.write` | The prompt store: saved prompts with immutable versions and the agent versions that use each. |
 | `GET /prompts/{id}/diff?base=&head=` | signed in | Line diff of the system text and the template of two versions. |
 | `GET /prompts/in-use` | `version.read` | The prompts in the specs of agent versions. |
-| `GET, PUT {agent}/gate-settings` | `agent.read` / `agent.update` | The suite, dataset version and stricter thresholds of the agent's gates. |
+| `GET, PUT {agent}/gate-settings` | `agent.read` / `agent.update` | The suite, dataset version and stricter thresholds of the agent's gates. The dataset must be in the agent's project. |
+| `GET, POST {agent}/datasets` | `agent.read` / `agent.update` | Each dataset version that the agent's gates read (sha256, rows, gates, last verdict). `POST` copies the suite's dataset into a new dataset of the project, and the gates use it. |
+| `GET, POST /imports`, `GET /imports/{id}` | `asset.read` / `asset.write` | Trace imports. `POST` is a multipart upload (`format`, `file`). |
+| `PUT /imports/{id}/mapping`, `GET /imports/{id}/candidates?status=` | `asset.write` / `asset.read` | Map the fields; list the candidate rows. |
+| `PATCH /candidates/{id}`, `POST /imports/{id}/accept` | `asset.write` | Edit or reject a candidate; accept candidates into a dataset as one new version. |
 | `GET /observability` | signed in | Latency p50/p95/p99, TTFT, tokens and rejections per key and model, from the gateway metrics. |
 | `POST /runs`, `GET /runs?workflow_id=`, `GET /runs/{id}` | `run.create` / `run.read` | Workflow runs. A run with `workflow_version_id` belongs to that saved workflow version; the workflow must be the same as the version. A run with a node of a lab that the deployment does not run gets 422 before it starts. `GET /runs/{id}` gives `usage`: tokens per model (generate nodes and the RAG judge) and the cost. |
 | `GET /runs/{id}/version-spec` | `run.read` | An agent version spec from the model, prompt and RAG nodes of a run. `missing` names the parts that the run does not have; `choices` lists the values of a grid. |
@@ -281,7 +322,7 @@ All paths start with `/api/v1`. `{agent}` is `/teams/{team}/agents/{agent}` and 
 
 Swagger UI is at `/docs`. Click **Authorize** and paste an API key: a bearer key needs no CSRF token.
 
-`python -m llmops_studio.demo` loads sample data through the API: team `support`, a lead (`lena`), a viewer (`vic`), `refund-bot` with a weak v1 and a good v2 prompt, and `ticket-triage`. It needs `STUDIO_ADMIN_USERNAME` and `STUDIO_ADMIN_PASSWORD`; `STUDIO_DEMO_PASSWORD` sets the password of the demo users. It can run again and does not add items twice. In the platform, `make demo` runs it.
+`python -m llmops_studio.demo` loads sample data through the API: team `support` with its team project, a lead (`lena`), a viewer (`vic`), `refund-bot` with a weak v1 and a good v2 prompt, and `ticket-triage`. It needs `STUDIO_ADMIN_USERNAME` and `STUDIO_ADMIN_PASSWORD`; `STUDIO_DEMO_PASSWORD` sets the password of the demo users. It can run again and does not add items twice. In the platform, `make demo` runs it.
 
 `python -m llmops_studio.openapi openapi.json` writes the OpenAPI document without a server. studio-ui generates its typed client from this file.
 

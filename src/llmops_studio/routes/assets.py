@@ -57,10 +57,15 @@ class AssetRoutes:
             )
 
     async def list_assets(
-        self, request: Request, kind: AssetKind | None = None
+        self,
+        request: Request,
+        kind: AssetKind | None = None,
+        project: str | None = None,
     ) -> list[AssetRecord]:
-        await self._auth.principal(request)
-        return await self._service.all(kind)
+        """The assets of ``?project=``; without it, of every project."""
+        return await self._service.all(
+            await self._auth.principal(request), kind, project
+        )
 
     async def create(
         self,
@@ -70,18 +75,26 @@ class AssetRoutes:
         file: Annotated[UploadFile, File()],
         description: Annotated[str, Form(max_length=2000)] = "",
         suite: Annotated[str | None, Form()] = None,
+        project: str | None = None,
     ) -> AssetDetail:
-        """Upload a JSONL dataset or a PDF/TXT corpus as version 1. With
-        ``suite``, every row must have the fields of that suite."""
+        """Upload a JSONL dataset or a PDF/TXT corpus as version 1 into
+        ``?project=`` (default: the user's personal project). With ``suite``,
+        every row must have the fields of that suite."""
         principal = await self._auth.principal(request)
         content = await self.read(file)
         return await self._service.create(
-            principal, kind, name, description, file.filename or "", content, suite
+            principal,
+            kind,
+            name,
+            description,
+            file.filename or "",
+            content,
+            suite,
+            project,
         )
 
     async def get_asset(self, asset_id: int, request: Request) -> AssetDetail:
-        await self._auth.principal(request)
-        return await self._service.get(asset_id)
+        return await self._service.get(await self._auth.principal(request), asset_id)
 
     async def add_file(
         self,
@@ -124,13 +137,15 @@ class AssetRoutes:
         offset: int = Query(default=0, ge=0),
         limit: int = Query(default=100, ge=1, le=1000),
     ) -> AssetRows:
-        await self._auth.principal(request)
-        return await self._service.rows(asset_id, number, offset, limit)
+        return await self._service.rows(
+            await self._auth.principal(request), asset_id, number, offset, limit
+        )
 
     async def file(self, asset_id: int, number: int, request: Request) -> Response:
         """The stored file of one version, e.g. a corpus for the RAG lab."""
-        await self._auth.principal(request)
-        content, media_type, filename = await self._service.file(asset_id, number)
+        content, media_type, filename = await self._service.file(
+            await self._auth.principal(request), asset_id, number
+        )
         return Response(
             content,
             media_type=media_type,

@@ -6,6 +6,7 @@ a run executes with the same catalog, store, finishers and events in both.
 
 from llmops_studio.agents import RegistryService
 from llmops_studio.assets import UploadStorage
+from llmops_studio.assets.agent_datasets import AgentDatasetService
 from llmops_studio.assets.service import AssetService
 from llmops_studio.audit import AuditLog
 from llmops_studio.auth import AccessPolicy, AuthService
@@ -23,8 +24,10 @@ from llmops_studio.gates import (
     InputResolver,
     SuiteStore,
 )
+from llmops_studio.imports.service import TraceImportService
 from llmops_studio.nodes import StudioCatalog
 from llmops_studio.observability import ObservabilityService
+from llmops_studio.projects import ProjectService
 from llmops_studio.prompts import PromptStore
 from llmops_studio.providers import GatewayAdminClient, ProviderService
 from llmops_studio.runs import (
@@ -63,12 +66,15 @@ class StudioServices:
         self.audit = AuditLog(self.database)
         self.auth = AuthService(self.database, self.audit)
         self.policy = AccessPolicy.load()
+        self.projects = ProjectService(self.database, self.policy)
         self.registry = RegistryService(self.database, self.policy)
         self.store = RunStore(self.database)
         self.broker = self._broker()
         self.runner = RunRunner(self.catalog, self.store, self.broker)
         self.labs = LabDirectory.from_env()
-        self.runs = RunService(self.catalog, self.store, self._launcher(), self.labs)
+        self.runs = RunService(
+            self.catalog, self.store, self._launcher(), self.labs, self.policy
+        )
         self.suites = SuiteStore(self.config.suites_dir, self.config.datasets_dir)
         self.gate_settings = GateSettingsService(
             self.database, self.policy, self.suites
@@ -89,6 +95,12 @@ class StudioServices:
         self.storage = UploadStorage(self.config.uploads_dir)
         self.assets = AssetService(
             self.database, self.policy, self.storage, self.suites
+        )
+        self.agent_datasets = AgentDatasetService(
+            self.database, self.policy, self.assets, self.gate_settings, self.suites
+        )
+        self.imports = TraceImportService(
+            self.database, self.policy, self.assets, self.storage
         )
         self.observability = ObservabilityService(self.chat_client, self.store)
         self.fleet = FleetService(self.database, self.policy, self.gates)

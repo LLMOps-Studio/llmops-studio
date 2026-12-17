@@ -19,12 +19,11 @@ from llmops_studio.db.tables import (
     ProjectRow,
     PromptRow,
     PromptVersionRow,
-    TeamRow,
     UserRow,
 )
 from llmops_studio.errors import ConflictError, InvalidInputError, NotFoundError
 from llmops_studio.nodes.sources import PromptTemplateNode
-from llmops_studio.projects import ProjectDirectory
+from llmops_studio.projects import ProjectScope
 
 from .diff import TextDiff
 from .models import (
@@ -44,13 +43,19 @@ class PromptStore:
 
     def __init__(self, database: Database, policy: AccessPolicy) -> None:
         self._database = database
-        self._policy = policy
+        self._scope = ProjectScope(policy)
 
-    async def all(self) -> list[PromptRecord]:
+    async def all(
+        self, principal: Principal, project: str | None = None
+    ) -> list[PromptRecord]:
+        """The prompts of ``project``; None or ``*``: of every project that
+        the user sees."""
         async with self._database.session() as session:
+            ids = await self._scope.ids(session, principal, project)
             rows = await session.execute(
                 select(PromptRow, ProjectRow.slug)
                 .join(ProjectRow, ProjectRow.id == PromptRow.project_id)
+                .where(PromptRow.project_id.in_(ids))
                 .order_by(PromptRow.name)
             )
             return [
@@ -58,16 +63,16 @@ class PromptStore:
                 for prompt, project in rows.tuples()
             ]
 
-    async def get(self, prompt_id: int) -> PromptDetail:
+    async def get(self, principal: Principal, prompt_id: int) -> PromptDetail:
         async with self._database.session() as session:
-            prompt, project = await self._find(session, prompt_id)
+            prompt, project = await self._open(session, principal, prompt_id)
             record = await self._record(session, prompt, project)
             versions = await session.scalars(
                 select(PromptVersionRow)
                 .where(PromptVersionRow.prompt_id == prompt.id)
                 .order_by(PromptVersionRow.number.desc())
             )
-            used = await self._used_by(session, prompt.name)
+            used = await self._used_by(session, prompt)
             history = [
                 await self._version_record(
                     session, row, used.get((str(row.number), row.content_hash), [])
@@ -76,9 +81,11 @@ class PromptStore:
             ]
             return PromptDetail(**record.model_dump(), history=history)
 
-    async def diff(self, prompt_id: int, base: int, head: int) -> PromptDiff:
+    async def diff(
+        self, principal: Principal, prompt_id: int, base: int, head: int
+    ) -> PromptDiff:
         async with self._database.session() as session:
-            await self._find(session, prompt_id)
+            await self._open(session, principal, prompt_id)
             old = await self._version(session, prompt_id, base)
             new = await self._version(session, prompt_id, head)
         return PromptDiff(
@@ -88,11 +95,15 @@ class PromptStore:
             template=TextDiff.lines(old.template, new.template),
         )
 
-    async def create(self, principal: Principal, body: PromptCreate) -> PromptDetail:
-        self._policy.require(principal, "asset.write")
+    async def create(
+        self, principal: Principal, body: PromptCreate, project_slug: str | None = None
+    ) -> PromptDetail:
+        """A new prompt in ``project_slug`` (default: the personal project)."""
         self.variables(body.template)
         async with self._database.session() as session, session.begin():
-            project = await ProjectDirectory.personal(session)
+            project = await self._scope.require(
+                session, principal, project_slug, "asset.write"
+            )
             prompt = PromptRow(
                 project_id=project.id,
                 name=body.name,
@@ -109,16 +120,15 @@ class PromptStore:
                 session, principal.user_id, "prompt.create", f"prompt:{body.name}"
             )
             prompt_id = prompt.id
-        return await self.get(prompt_id)
+        return await self.get(principal, prompt_id)
 
     async def add_version(
         self, principal: Principal, prompt_id: int, body: PromptText
     ) -> PromptVersionCreated:
-        self._policy.require(principal, "asset.write")
         self.variables(body.template)
         content_hash = self.content_hash(body.system, body.template)
         async with self._database.session() as session, session.begin():
-            prompt, _ = await self._find(session, prompt_id)
+            prompt, _ = await self._open(session, principal, prompt_id, write=True)
             existing = await session.scalar(
                 select(PromptVersionRow).where(
                     PromptVersionRow.prompt_id == prompt.id,
@@ -219,26 +229,28 @@ class PromptStore:
         )
 
     async def _used_by(
-        self, session: AsyncSession, name: str
+        self, session: AsyncSession, saved: PromptRow
     ) -> dict[tuple[str, str], list[str]]:
-        """(prompt version, content hash) -> agent versions with that prompt."""
+        """(prompt version, content hash) -> agent versions of the same
+        project with that prompt."""
         rows = await session.execute(
-            select(TeamRow.slug, AgentRow.slug, AgentVersionRow)
-            .join(AgentRow, AgentRow.team_id == TeamRow.id)
+            select(ProjectRow.slug, AgentRow.slug, AgentVersionRow)
+            .join(AgentRow, AgentRow.project_id == ProjectRow.id)
             .join(AgentVersionRow, AgentVersionRow.agent_id == AgentRow.id)
+            .where(AgentRow.project_id == saved.project_id)
             .order_by(AgentVersionRow.created_at.desc())
         )
         used: dict[tuple[str, str], list[str]] = {}
-        for team, agent, version in rows.tuples():
+        for project, agent, version in rows.tuples():
             prompt = version.spec.get("prompt") or {}
-            if prompt.get("name") != name:
+            if prompt.get("name") != saved.name:
                 continue
             key = (
                 str(prompt.get("version", "1")),
                 self.content_hash(prompt.get("system", ""), prompt.get("template", "")),
             )
             used.setdefault(key, []).append(
-                RegistryService.ref(team, agent, version.number)
+                RegistryService.ref(project, agent, version.number)
             )
         return used
 
@@ -267,3 +279,26 @@ class PromptStore:
         if found is None:
             raise NotFoundError(f"prompt {prompt_id} does not exist")
         return found
+
+    async def _open(
+        self,
+        session: AsyncSession,
+        principal: Principal,
+        prompt_id: int,
+        write: bool = False,
+    ) -> tuple[PromptRow, str]:
+        """The prompt and its project slug; 404 when the user does not see
+        its project."""
+        prompt, slug = await self._find(session, prompt_id)
+        project = await session.get(ProjectRow, prompt.project_id)
+        try:
+            await self._scope.check(
+                session,
+                principal,
+                project,
+                "asset.write" if write else "asset.read",
+                write,
+            )
+        except NotFoundError:
+            raise NotFoundError(f"prompt {prompt_id} does not exist") from None
+        return prompt, slug

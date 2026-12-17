@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from llmops_studio.audit import AuditLog
 from llmops_studio.db import Database
+from llmops_studio.db.personal import PersonalProject
 from llmops_studio.db.tables import (
     ApiKeyRow,
     MembershipRow,
@@ -149,6 +150,8 @@ class AuthService:
             f"user:{user.username}",
             detail={"address": address},
         )
+        # The first sign-in makes the user's personal project.
+        await PersonalProject.ensure(session, user)
         return SessionGrant(
             token=token,
             csrf_token=csrf_token,
@@ -237,6 +240,7 @@ class AuthService:
             user = await session.get(UserRow, row.user_id)
             if user is None or not user.is_active:
                 raise UnauthenticatedError()
+            await PersonalProject.ensure(session, user)
             return await self._principal(session, user, "api_key", None)
 
     # ------------------------------------------------------------ helpers

@@ -104,6 +104,7 @@ class TestAssetApi:
         filename = "set.jsonl" if kind == "dataset" else "doc.txt"
         return client.post(
             ASSETS,
+            params={"project": "support"},
             data=data,
             files={"file": (filename, content or Jsonl.tickets())},
         )
@@ -116,7 +117,7 @@ class TestAssetApi:
         assert asset["latest"]["number"] == 1
         assert asset["latest"]["rows"] == 3
         assert asset["latest"]["fields"] == ["id", "text", "label"]
-        assert asset["project"] == "personal"
+        assert asset["project"] == "support"
         listed = gates.users["viewer"].get(ASSETS, params={"kind": "dataset"}).json()
         assert [item["name"] for item in listed] == ["golden"]
 

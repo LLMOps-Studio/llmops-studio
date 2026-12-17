@@ -19,6 +19,7 @@ class TestGateSettings:
     def upload(self, gates, content: bytes) -> dict:
         response = gates.admin.post(
             "/api/v1/assets",
+            params={"project": "support"},
             data={"kind": "dataset", "name": "golden"},
             files={"file": ("set.jsonl", content)},
         )

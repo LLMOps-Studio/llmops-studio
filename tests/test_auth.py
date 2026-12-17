@@ -128,7 +128,7 @@ class TestAccess:
         client, _ = studio
         assert anonymous(client).get("/api/v1/runs").status_code == 401
 
-    def test_user_without_a_team_role_cannot_run(self, studio):
+    def test_user_without_a_team_runs_only_in_own_project(self, studio):
         client, _ = studio
         created = client.post(
             "/api/v1/users",
@@ -138,7 +138,10 @@ class TestAccess:
 
         eve = anonymous(client)
         StudioTestClient.sign_in(eve, "eve", "a-long-password-1")
-        assert eve.post("/api/v1/runs", json=WORKFLOW).status_code == 403
+        # Without a team, eve works in her personal project only.
+        assert eve.post("/api/v1/runs", json=WORKFLOW).status_code == 202
+        client.post("/api/v1/teams", json={"slug": "ops", "name": "Ops"})
+        assert eve.post("/api/v1/runs?project=ops", json=WORKFLOW).status_code == 404
         assert eve.get("/api/v1/audit").status_code == 403
         assert (
             eve.post(

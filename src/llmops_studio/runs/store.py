@@ -8,7 +8,13 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from llmops_studio.db import Database, NodeRunRow, RunRow
-from llmops_studio.db.tables import WorkflowRow, WorkflowVersionRow
+from llmops_studio.db.tables import (
+    AssetRow,
+    AssetVersionRow,
+    ProjectRow,
+    WorkflowRow,
+    WorkflowVersionRow,
+)
 from llmops_studio.engine import (
     NodeRunStatus,
     RunEvent,
@@ -29,11 +35,16 @@ class RunStore:
     def __init__(self, database: Database) -> None:
         self._database = database
 
+    @property
+    def database(self) -> Database:
+        return self._database
+
     async def create(
         self,
         run_id: str,
         workflow: Workflow,
         params: dict[str, Any],
+        project_id: int,
         workflow_version_id: int | None = None,
     ) -> None:
         """Insert the run and one pending row per node."""
@@ -47,6 +58,7 @@ class RunStore:
                     status=RunStatus.RUNNING.value,
                     created_at=datetime.now(UTC),
                     workflow_version_id=workflow_version_id,
+                    project_id=project_id,
                     nodes=[
                         NodeRunRow(
                             node_id=node.id,
@@ -176,6 +188,9 @@ class RunStore:
             if run is None:
                 raise RunNotFoundError(run_id)
             record = self._record(run)
+            record.project = await session.scalar(
+                select(ProjectRow.slug).where(ProjectRow.id == run.project_id)
+            )
             if run.workflow_version_id is not None:
                 version = await session.get(WorkflowVersionRow, run.workflow_version_id)
                 if version is not None:
@@ -185,13 +200,22 @@ class RunStore:
             return record
 
     async def list(
-        self, limit: int = 50, workflow_id: int | None = None
+        self,
+        limit: int = 50,
+        workflow_id: int | None = None,
+        project_ids: list[int] | None = None,
     ) -> list[RunSummary]:
+        """The newest runs; ``project_ids`` None: of every project."""
         async with self._database.session() as session:
             query = (
                 select(
-                    RunRow, WorkflowVersionRow.number, WorkflowRow.id, WorkflowRow.name
+                    RunRow,
+                    WorkflowVersionRow.number,
+                    WorkflowRow.id,
+                    WorkflowRow.name,
+                    ProjectRow.slug,
                 )
+                .join(ProjectRow, ProjectRow.id == RunRow.project_id)
                 .outerjoin(
                     WorkflowVersionRow,
                     WorkflowVersionRow.id == RunRow.workflow_version_id,
@@ -204,11 +228,52 @@ class RunStore:
             )
             if workflow_id is not None:
                 query = query.where(WorkflowRow.id == workflow_id)
+            if project_ids is not None:
+                query = query.where(RunRow.project_id.in_(project_ids))
             rows = await session.execute(query)
             return [
-                self._summary(row, number, saved_id, saved_name)
-                for row, number, saved_id, saved_name in rows.tuples()
+                self._summary(row, number, saved_id, saved_name, project)
+                for row, number, saved_id, saved_name, project in rows.tuples()
             ]
+
+    async def workflow_project(self, version_id: int) -> str | None:
+        """The project slug of a saved workflow version."""
+        async with self._database.session() as session:
+            return await session.scalar(
+                select(ProjectRow.slug)
+                .join(WorkflowRow, WorkflowRow.project_id == ProjectRow.id)
+                .join(
+                    WorkflowVersionRow, WorkflowVersionRow.workflow_id == WorkflowRow.id
+                )
+                .where(WorkflowVersionRow.id == version_id)
+            )
+
+    async def project_of(self, session: AsyncSession, run_id: str) -> ProjectRow:
+        project = await session.scalar(
+            select(ProjectRow)
+            .join(RunRow, RunRow.project_id == ProjectRow.id)
+            .where(RunRow.id == run_id)
+        )
+        if project is None:
+            raise RunNotFoundError(run_id)
+        return project
+
+    async def foreign_files(self, project_id: int, sha256s: set[str]) -> "list[str]":
+        """The files of ``sha256s`` that no asset of the project has."""
+        if not sha256s:
+            return []
+        async with self._database.session() as session:
+            own = set(
+                await session.scalars(
+                    select(AssetVersionRow.sha256)
+                    .join(AssetRow, AssetRow.id == AssetVersionRow.asset_id)
+                    .where(
+                        AssetRow.project_id == project_id,
+                        AssetVersionRow.sha256.in_(sha256s),
+                    )
+                )
+            )
+        return sorted(sha256s - own)
 
     async def version_hash(self, version_id: int) -> str | None:
         """The content hash of a saved workflow version; None if it is gone."""
@@ -222,9 +287,11 @@ class RunStore:
         number: int | None,
         workflow_id: int | None,
         workflow_name: str | None,
+        project: str | None = None,
     ) -> RunSummary:
         return RunSummary(
             id=row.id,
+            project=project,
             workflow_name=row.workflow_name,
             status=RunStatus(row.status),
             created_at=row.created_at,

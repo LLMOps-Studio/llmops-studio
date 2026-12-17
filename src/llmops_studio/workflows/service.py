@@ -19,7 +19,7 @@ from llmops_studio.db.tables import (
 )
 from llmops_studio.engine import Workflow, WorkflowFile
 from llmops_studio.errors import ConflictError, NotFoundError
-from llmops_studio.projects import ProjectDirectory
+from llmops_studio.projects import ProjectScope
 
 from .models import (
     WorkflowCreate,
@@ -37,13 +37,19 @@ class WorkflowStore:
 
     def __init__(self, database: Database, policy: AccessPolicy) -> None:
         self._database = database
-        self._policy = policy
+        self._scope = ProjectScope(policy)
 
-    async def all(self) -> list[WorkflowRecord]:
+    async def all(
+        self, principal: Principal, project: str | None = None
+    ) -> list[WorkflowRecord]:
+        """The workflows of ``project``; None or ``*``: of every project
+        that the user sees."""
         async with self._database.session() as session:
+            ids = await self._scope.ids(session, principal, project)
             rows = await session.execute(
                 select(WorkflowRow, ProjectRow.slug)
                 .join(ProjectRow, ProjectRow.id == WorkflowRow.project_id)
+                .where(WorkflowRow.project_id.in_(ids))
                 .order_by(WorkflowRow.name)
             )
             return [
@@ -51,9 +57,9 @@ class WorkflowStore:
                 for workflow, project in rows.tuples()
             ]
 
-    async def get(self, workflow_id: int) -> WorkflowDetail:
+    async def get(self, principal: Principal, workflow_id: int) -> WorkflowDetail:
         async with self._database.session() as session:
-            workflow, project = await self._find(session, workflow_id)
+            workflow, project = await self._open(session, principal, workflow_id)
             record = await self._record(session, workflow, project)
             versions = await session.scalars(
                 select(WorkflowVersionRow)
@@ -63,9 +69,11 @@ class WorkflowStore:
             history = [await self._version_record(session, row) for row in versions]
             return WorkflowDetail(**record.model_dump(), history=history)
 
-    async def version(self, workflow_id: int, number: int) -> WorkflowVersionDetail:
+    async def version(
+        self, principal: Principal, workflow_id: int, number: int
+    ) -> WorkflowVersionDetail:
         async with self._database.session() as session:
-            await self._find(session, workflow_id)
+            await self._open(session, principal, workflow_id)
             row = await self._version(session, workflow_id, number)
             record = await self._version_record(session, row)
         return WorkflowVersionDetail(
@@ -89,12 +97,17 @@ class WorkflowStore:
             return f"{workflow.name}@v{row.number}", WorkflowFile.loads(row.yaml)
 
     async def create(
-        self, principal: Principal, body: WorkflowCreate
+        self,
+        principal: Principal,
+        body: WorkflowCreate,
+        project_slug: str | None = None,
     ) -> WorkflowDetail:
-        self._policy.require(principal, "run.create")
+        """A new workflow in ``project_slug`` (default: the personal one)."""
         name = body.workflow.name
         async with self._database.session() as session, session.begin():
-            project = await ProjectDirectory.personal(session)
+            project = await self._scope.require(
+                session, principal, project_slug, "run.create"
+            )
             workflow = WorkflowRow(
                 project_id=project.id,
                 name=name,
@@ -112,15 +125,14 @@ class WorkflowStore:
                 session, principal.user_id, "workflow.create", f"workflow:{name}"
             )
             workflow_id = workflow.id
-        return await self.get(workflow_id)
+        return await self.get(principal, workflow_id)
 
     async def add_version(
         self, principal: Principal, workflow_id: int, body: WorkflowSave
     ) -> WorkflowVersionCreated:
-        self._policy.require(principal, "run.create")
         content_hash = self.content_hash(body.workflow)
         async with self._database.session() as session, session.begin():
-            workflow, _ = await self._find(session, workflow_id)
+            workflow, _ = await self._open(session, principal, workflow_id, write=True)
             existing = await session.scalar(
                 select(WorkflowVersionRow).where(
                     WorkflowVersionRow.workflow_id == workflow.id,
@@ -236,3 +248,26 @@ class WorkflowStore:
         if found is None:
             raise NotFoundError(f"workflow {workflow_id} does not exist")
         return found
+
+    async def _open(
+        self,
+        session: AsyncSession,
+        principal: Principal,
+        workflow_id: int,
+        write: bool = False,
+    ) -> tuple[WorkflowRow, str]:
+        """The workflow and its project slug; 404 when the user does not see
+        its project."""
+        workflow, slug = await self._find(session, workflow_id)
+        project = await session.get(ProjectRow, workflow.project_id)
+        try:
+            await self._scope.check(
+                session,
+                principal,
+                project,
+                "run.create" if write else "run.read",
+                write,
+            )
+        except NotFoundError:
+            raise NotFoundError(f"workflow {workflow_id} does not exist") from None
+        return workflow, slug

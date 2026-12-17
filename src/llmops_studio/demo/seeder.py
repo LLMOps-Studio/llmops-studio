@@ -31,6 +31,9 @@ class DemoSeeder:
         self._http = http
         self._password = password
         self._data = data
+        # The signed-in admin; it joins the team, else it cannot see the
+        # team's project.
+        self._admin: str | None = None
 
     @classmethod
     def from_env(cls) -> "DemoSeeder":
@@ -51,6 +54,7 @@ class DemoSeeder:
             "/api/v1/auth/login", json={"username": username, "password": password}
         )
         response.raise_for_status()
+        self._admin = username
         self._http.headers["X-CSRF-Token"] = self._http.cookies["studio_csrf"]
 
     def seed(self) -> list[str]:
@@ -60,6 +64,10 @@ class DemoSeeder:
         log.append(
             self._create("/api/v1/teams", data.team.model_dump(), data.team.slug)
         )
+        if self._admin is not None:
+            self._check(
+                self._http.put(f"{team}/members/{self._admin}", json={"role": "lead"})
+            )
         for user in data.users:
             body = {
                 "username": user.username,
@@ -85,13 +93,17 @@ class DemoSeeder:
         return log
 
     def _save_prompt(self, prompt: dict) -> str:
-        """The prompt of a version, also in the prompt store."""
+        """The prompt of a version, also in the prompt store of the team's
+        project (named like the team)."""
         text = {"system": prompt.get("system", ""), "template": prompt["template"]}
-        saved = self._check(self._http.get("/api/v1/prompts")).json()
+        project = {"project": self._data.team.slug}
+        saved = self._check(self._http.get("/api/v1/prompts", params=project)).json()
         existing = next((p for p in saved if p["name"] == prompt["name"]), None)
         if existing is None:
             body = {"name": prompt["name"], **text}
-            created = self._check(self._http.post("/api/v1/prompts", json=body)).json()
+            created = self._check(
+                self._http.post("/api/v1/prompts", params=project, json=body)
+            ).json()
             return f"prompt {prompt['name']}@{created['latest']['number']}: created"
         version = self._check(
             self._http.post(f"/api/v1/prompts/{existing['id']}/versions", json=text)

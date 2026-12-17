@@ -20,6 +20,8 @@ class MediaType(StrEnum):
     JSONL = "jsonl"
     PDF = "pdf"
     TXT = "txt"
+    # A trace file of an import (a JSON list or object).
+    JSON = "json"
 
 
 class CheckedFile(BaseModel):
@@ -90,3 +92,43 @@ class RowsVersion(BaseModel):
     note: str = Field(default="", max_length=2000)
     # Rows must have the fields of this suite, when it is set.
     suite: str | None = None
+
+
+class DatasetSource(StrEnum):
+    # The suite's own file in git.
+    SUITE = "suite"
+    # A dataset version that was uploaded or edited in Studio.
+    UPLOADED = "uploaded"
+
+
+class AgentDatasetUse(BaseModel):
+    """One dataset version that the gates of an agent read."""
+
+    sha256: str
+    source: DatasetSource
+    # "name@number" of an uploaded version; the file path of a suite file.
+    label: str
+    asset_id: int | None = None
+    number: int | None = None
+    rows: int | None = None
+    # The dataset that the agent's next gate reads.
+    current: bool
+    gates: int
+    last_gate_id: int | None = None
+    last_verdict: str | None = None
+    last_at: datetime | None = None
+
+
+class AgentDatasets(BaseModel):
+    agent: str
+    project: str
+    suite: str
+    versions: list[AgentDatasetUse]
+
+
+class AgentDatasetCreate(BaseModel):
+    """A new golden set of an agent: a copy of its suite's dataset, then
+    the dataset of its gates."""
+
+    name: str = Field(pattern=ASSET_NAME)
+    description: str = Field(default="", max_length=2000)

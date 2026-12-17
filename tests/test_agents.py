@@ -100,7 +100,8 @@ class TestTeams:
 
     def test_no_access_to_another_team(self, team):
         clients, _ = team
-        assert clients["bob"].get("/api/v1/teams/ops/agents").status_code == 403
+        # Another team's projects are hidden, not only closed.
+        assert clients["bob"].get("/api/v1/teams/ops/agents").status_code == 404
 
 
 class TestAgentsAndVersions:
@@ -188,6 +189,9 @@ class TestStages:
     def test_admin_override_needs_a_reason_and_is_audited(self, team):
         clients, _ = team
         admin = clients["admin"]
+        # The admin sees the team's project only as a member; the override
+        # comes from the admin flag, not from the team role.
+        StudioTestClient.join(admin, "support", role="viewer")
         clients["bob"].post(AGENT + "/versions", json=SPEC)
         self.stage(clients["bob"], 1, "candidate")
 

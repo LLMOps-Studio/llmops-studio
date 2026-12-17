@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 
-from llmops_studio.auth import AccessPolicy, Authenticator
+from llmops_studio.auth import Authenticator
 from llmops_studio.runs import (
     RunAccepted,
     RunComparison,
@@ -22,12 +22,10 @@ class RunRoutes:
         service: RunService,
         stream: RunEventStream,
         authenticator: Authenticator,
-        policy: AccessPolicy,
     ) -> None:
         self._service = service
         self._stream = stream
         self._auth = authenticator
-        self._policy = policy
         self.router = APIRouter(prefix="/api/v1/runs", tags=["runs"])
         self.router.add_api_route(
             "",
@@ -61,52 +59,59 @@ class RunRoutes:
             response_class=StreamingResponse,
         )
 
-    async def start_run(self, body: RunRequest, request: Request) -> RunAccepted:
-        """Validate and start a run. The run continues after the response."""
-        await self._require(request, "run.create")
-        return await self._service.start(body)
+    async def start_run(
+        self, body: RunRequest, request: Request, project: str | None = None
+    ) -> RunAccepted:
+        """Validate and start a run in ``?project=`` (default: the user's
+        personal project). The run continues after the response."""
+        principal = await self._auth.principal(request)
+        project_id = await self._service.project_id(
+            principal, project, "run.create", body.workflow_version_id
+        )
+        return await self._service.start(body, project_id)
 
     async def list_runs(
         self,
         request: Request,
         limit: int = Query(default=50, ge=1, le=500),
         workflow_id: int | None = None,
+        project: str | None = None,
     ) -> list[RunSummary]:
-        """The newest runs; with ``workflow_id``, only the runs of that saved
-        workflow."""
-        await self._require(request, "run.read")
-        return await self._service.list(limit, workflow_id)
+        """The newest runs of ``?project=`` (without it, of every project);
+        with ``workflow_id``, only the runs of that saved workflow."""
+        principal = await self._auth.principal(request)
+        ids = await self._service.project_ids(principal, project)
+        return await self._service.list(limit, workflow_id, ids)
 
     async def compare(
         self, request: Request, a: str = Query(), b: str = Query()
     ) -> RunComparison:
         """Two runs side by side: config differences of the nodes with the
         same id, and the rates, latency and lab numbers of their outputs."""
-        await self._require(request, "run.read")
+        await self._readable(request, a, b)
         return await self._service.compare(a, b)
 
     async def get_run(self, run_id: str, request: Request) -> RunRecord:
-        await self._require(request, "run.read")
+        await self._readable(request, run_id)
         return await self._service.get(run_id)
 
     async def version_spec(self, run_id: str, request: Request) -> VersionSpecDraft:
         """An agent version spec from the model, prompt and RAG nodes of a run;
         ``missing`` names what the run does not have."""
-        await self._require(request, "run.read")
+        await self._readable(request, run_id)
         return await self._service.version_spec(run_id)
 
     async def stream_events(self, run_id: str, request: Request) -> StreamingResponse:
         """Live progress as server-sent events (snapshot, node events,
         run_finished)."""
-        await self._require(request, "run.read")
-        await self._service.get(run_id)  # 404 before the stream starts
+        await self._readable(request, run_id)  # 404 before the stream starts
         return StreamingResponse(
             self._stream.events(run_id),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
-    async def _require(self, request: Request, permission: str) -> None:
-        # Workflow runs are not bound to a team yet: the permission in any
-        # team is enough. Gate runs of an agent check its team.
-        self._policy.require(await self._auth.principal(request), permission)
+    async def _readable(self, request: Request, *run_ids: str) -> None:
+        principal = await self._auth.principal(request)
+        for run_id in run_ids:
+            await self._service.require_read(principal, run_id)

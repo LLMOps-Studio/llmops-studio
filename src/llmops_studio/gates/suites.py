@@ -52,6 +52,15 @@ class SuiteStore:
             fields.append(suite.dataset.expected_field)
         return fields
 
+    def dataset_file(self, suite: Suite) -> tuple[bytes, str] | None:
+        """The bytes and the file name of the suite's own dataset in git;
+        None when the file is missing."""
+        root = self._datasets.resolve()
+        dataset = (root / suite.dataset.path).resolve()
+        if dataset.is_relative_to(root) and dataset.is_file():
+            return dataset.read_bytes(), dataset.name
+        return None
+
     def dataset_sha256(self, suite: Suite) -> str | None:
         """sha256 of the dataset of a suite: the uploaded version, or the
         bytes of the file in git. None when the file is missing."""
