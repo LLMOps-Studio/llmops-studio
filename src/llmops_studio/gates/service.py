@@ -14,11 +14,12 @@ from llmops_studio.db.tables import (
     AgentRow,
     AgentVersionRow,
     GateRunRow,
-    TeamRow,
+    ProjectRow,
     UserRow,
 )
 from llmops_studio.engine import NodeRunStatus, RunResult
 from llmops_studio.errors import ConflictError, NotFoundError, StudioError
+from llmops_studio.projects import ProjectScope
 from llmops_studio.runs import RunFinisher, RunRequest, RunRunner, RunService
 
 from .models import (
@@ -62,7 +63,7 @@ class GateService(RunFinisher):
         resolver: InputResolver | None = None,
     ) -> None:
         self._database = database
-        self._policy = policy
+        self._scope = ProjectScope(policy)
         self._suites = suites
         self._settings = settings or GateSettingsService(database, policy, suites)
         self._runs = runs
@@ -73,15 +74,15 @@ class GateService(RunFinisher):
     async def start(
         self,
         principal: Principal,
-        team_slug: str,
+        project: str | None,
         agent_slug: str,
         number: int,
         request: GateRequest,
     ) -> GateRunRecord:
-        self._policy.require(principal, "gate.run", team_slug)
         async with self._database.session() as session:
-            team = await RegistryService.find_team(session, team_slug)
-            agent = await RegistryService.find_agent(session, team, agent_slug)
+            row = await self._scope.require(session, principal, project, "gate.run")
+            project_id, project_slug = row.id, row.slug
+            agent = await RegistryService.find_agent(session, row, agent_slug)
             version = await RegistryService.find_version(session, agent, number)
             baseline = await self._baseline(session, agent, version, request.baseline)
             # The agent's settings change its own suite only.
@@ -100,11 +101,11 @@ class GateService(RunFinisher):
             if reused is not None:
                 return reused
 
-        candidate_ref = RegistryService.ref(team_slug, agent_slug, number)
+        candidate_ref = RegistryService.ref(project_slug, agent_slug, number)
         workflow = SuiteCompiler(suite).compile(
             candidate_ref, candidate_spec, baseline_spec
         )
-        run_id = await self._runs.prepare(RunRequest(workflow=workflow))
+        run_id = await self._runs.prepare(RunRequest(workflow=workflow), project_id)
         async with self._database.session() as session, session.begin():
             row = GateRunRow(
                 agent_version_id=version.id,
@@ -153,12 +154,13 @@ class GateService(RunFinisher):
         return getattr(value, "value", value)
 
     async def history(
-        self, principal: Principal, team_slug: str, agent_slug: str, number: int
+        self, principal: Principal, project: str | None, agent_slug: str, number: int
     ) -> list[GateRunRecord]:
-        self._policy.require(principal, "gate.read", team_slug)
         async with self._database.session() as session:
-            team = await RegistryService.find_team(session, team_slug)
-            agent = await RegistryService.find_agent(session, team, agent_slug)
+            row = await self._scope.require(
+                session, principal, project, "gate.read", write=False
+            )
+            agent = await RegistryService.find_agent(session, row, agent_slug)
             version = await RegistryService.find_version(session, agent, number)
             rows = await session.scalars(
                 select(GateRunRow)
@@ -167,30 +169,49 @@ class GateService(RunFinisher):
             )
             return [await self._record(session, row) for row in rows]
 
-    async def recent(self, principal: Principal, limit: int) -> list[GateRunRecord]:
-        """The newest gate runs of all teams the user can read."""
+    async def recent(
+        self, principal: Principal, limit: int, project: str | None = None
+    ) -> list[GateRunRecord]:
+        """The newest gate runs of one project, or of every project that
+        the user can read."""
         records: list[GateRunRecord] = []
         async with self._database.session() as session:
+            ids = await self._scope.ids(session, principal, project)
             rows = await session.stream_scalars(
-                select(GateRunRow).order_by(
-                    GateRunRow.created_at.desc(), GateRunRow.id.desc()
+                select(GateRunRow)
+                .join(
+                    AgentVersionRow, AgentVersionRow.id == GateRunRow.agent_version_id
                 )
+                .join(AgentRow, AgentRow.id == AgentVersionRow.agent_id)
+                .where(AgentRow.project_id.in_(ids))
+                .order_by(GateRunRow.created_at.desc(), GateRunRow.id.desc())
             )
             async for row in rows:
-                team = await self._team_of(session, row.agent_version_id)
-                if self._policy.allows(principal, "gate.read", team.slug):
+                if await self._readable(session, principal, row):
                     records.append(await self._record(session, row))
                     if len(records) == limit:
                         break
         return records
+
+    async def _readable(
+        self, session: AsyncSession, principal: Principal, row: GateRunRow
+    ) -> bool:
+        project = await self._project_of(session, row.agent_version_id)
+        team = await ProjectScope.team_of(session, project)
+        return self._scope.allows(principal, project, team, "gate.read")
+
+    async def _require_read(
+        self, session: AsyncSession, principal: Principal, row: GateRunRow
+    ) -> None:
+        project = await self._project_of(session, row.agent_version_id)
+        await self._scope.check(session, principal, project, "gate.read")
 
     async def get(self, principal: Principal, gate_id: int) -> GateRunRecord:
         async with self._database.session() as session:
             row = await session.get(GateRunRow, gate_id)
             if row is None:
                 raise NotFoundError(f"gate run {gate_id} does not exist")
-            team = await self._team_of(session, row.agent_version_id)
-            self._policy.require(principal, "gate.read", team.slug)
+            await self._require_read(session, principal, row)
             record = await self._record(session, row)
         if record.run_id is not None:
             record.usage = (await self._runs.get(record.run_id)).usage
@@ -207,8 +228,7 @@ class GateService(RunFinisher):
                 row = await session.get(GateRunRow, gate_id)
                 if row is None:
                     raise NotFoundError(f"gate run {gate_id} does not exist")
-                team = await self._team_of(session, row.agent_version_id)
-                self._policy.require(principal, "gate.read", team.slug)
+                await self._require_read(session, principal, row)
                 version = await session.get(AgentVersionRow, row.agent_version_id)
                 specs.append(
                     VersionSpec.model_validate(version.spec).model_dump(mode="json")
@@ -264,27 +284,32 @@ class GateService(RunFinisher):
         async with self._database.session() as session:
             rows = await session.execute(
                 select(
-                    TeamRow.slug, AgentRow.slug, AgentRow.type, AgentVersionRow.number
+                    ProjectRow.slug,
+                    AgentRow.slug,
+                    AgentRow.type,
+                    AgentVersionRow.number,
                 )
-                .join(AgentRow, AgentRow.team_id == TeamRow.id)
+                .join(AgentRow, AgentRow.project_id == ProjectRow.id)
                 .join(AgentVersionRow, AgentVersionRow.agent_id == AgentRow.id)
                 .where(AgentVersionRow.stage == Stage.PRODUCTION.value)
-                .order_by(TeamRow.slug, AgentRow.slug)
+                .order_by(ProjectRow.slug, AgentRow.slug)
             )
             production = rows.tuples().all()
         suites = set(self._suites.names())
         started = []
-        for team, agent, agent_type, number in production:
+        for project, agent, agent_type, number in production:
             if agent_type not in suites:
-                logger.info("nightly: no suite for %s/%s (%s)", team, agent, agent_type)
+                logger.info(
+                    "nightly: no suite for %s/%s (%s)", project, agent, agent_type
+                )
                 continue
             request = GateRequest(suite=agent_type, baseline=None, force=True)
             try:
                 started.append(
-                    await self.start(principal, team, agent, number, request)
+                    await self.start(principal, project, agent, number, request)
                 )
             except StudioError as error:
-                logger.warning("nightly: %s/%s@v%d: %s", team, agent, number, error)
+                logger.warning("nightly: %s/%s@v%d: %s", project, agent, number, error)
         return started
 
     def suite_names(self) -> list[str]:
@@ -356,10 +381,10 @@ class GateService(RunFinisher):
             return record.model_copy(update={"reused": True})
 
     @staticmethod
-    async def _team_of(session: AsyncSession, version_id: int) -> TeamRow:
+    async def _project_of(session: AsyncSession, version_id: int) -> ProjectRow:
         return await session.scalar(
-            select(TeamRow)
-            .join(AgentRow, AgentRow.team_id == TeamRow.id)
+            select(ProjectRow)
+            .join(AgentRow, AgentRow.project_id == ProjectRow.id)
             .join(AgentVersionRow, AgentVersionRow.agent_id == AgentRow.id)
             .where(AgentVersionRow.id == version_id)
         )
@@ -368,13 +393,13 @@ class GateService(RunFinisher):
         if version_id is None:
             return None
         row = await session.execute(
-            select(TeamRow.slug, AgentRow.slug, AgentVersionRow.number)
-            .join(AgentRow, AgentRow.team_id == TeamRow.id)
+            select(ProjectRow.slug, AgentRow.slug, AgentVersionRow.number)
+            .join(AgentRow, AgentRow.project_id == ProjectRow.id)
             .join(AgentVersionRow, AgentVersionRow.agent_id == AgentRow.id)
             .where(AgentVersionRow.id == version_id)
         )
-        team, agent, number = row.one()
-        return RegistryService.ref(team, agent, number)
+        project, agent, number = row.one()
+        return RegistryService.ref(project, agent, number)
 
     async def latest(
         self, session: AsyncSession, version_id: int

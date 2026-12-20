@@ -8,6 +8,7 @@ from llmops_studio.auth import AccessPolicy, Principal
 from llmops_studio.db import Database
 from llmops_studio.db.tables import AgentRow, AssetRow, AssetVersionRow
 from llmops_studio.errors import InvalidInputError
+from llmops_studio.projects import ProjectScope
 
 from .models import GateSettings, GateSettingsView, Suite
 from .suites import SuiteStore
@@ -25,37 +26,39 @@ class GateSettingsService:
         self, database: Database, policy: AccessPolicy, suites: SuiteStore
     ) -> None:
         self._database = database
-        self._policy = policy
+        self._scope = ProjectScope(policy)
         self._suites = suites
 
     async def get(
-        self, principal: Principal, team_slug: str, agent_slug: str
+        self, principal: Principal, project: str | None, agent_slug: str
     ) -> GateSettingsView:
-        self._policy.require(principal, "agent.read", team_slug)
         async with self._database.session() as session:
-            agent = await self._agent(session, team_slug, agent_slug)
+            row = await self._scope.require(
+                session, principal, project, "agent.read", write=False
+            )
+            agent = await RegistryService.find_agent(session, row, agent_slug)
             return await self._view(session, agent)
 
     async def put(
         self,
         principal: Principal,
-        team_slug: str,
+        project: str | None,
         agent_slug: str,
         settings: GateSettings,
     ) -> GateSettingsView:
-        self._policy.require(principal, "agent.update", team_slug)
         async with self._database.session() as session, session.begin():
-            agent = await self._agent(session, team_slug, agent_slug)
+            row = await self._scope.require(session, principal, project, "agent.update")
+            agent = await RegistryService.find_agent(session, row, agent_slug)
             suite = self._suites.load(settings.suite or agent.type)
             self.check_stricter(suite, settings)
             if settings.dataset_version_id is not None:
-                await self._dataset(session, suite, settings.dataset_version_id)
+                await self._dataset(session, suite, settings.dataset_version_id, agent)
             agent.gate_settings = settings.model_dump(mode="json")
             AuditLog.add(
                 session,
                 principal.user_id,
                 "agent.gate_settings",
-                f"agent:{team_slug}/{agent_slug}",
+                f"agent:{row.slug}/{agent_slug}",
                 detail=agent.gate_settings,
             )
             return await self._view(session, agent)
@@ -74,7 +77,7 @@ class GateSettingsService:
         sha256 = None
         if settings.dataset_version_id is not None:
             version, _ = await self._dataset(
-                session, suite, settings.dataset_version_id
+                session, suite, settings.dataset_version_id, agent
             )
             sha256 = version.sha256
         return self._suites.resolve(suite, settings, sha256)
@@ -105,11 +108,17 @@ class GateSettingsService:
                 )
 
     async def _dataset(
-        self, session: AsyncSession, suite: Suite, version_id: int
+        self, session: AsyncSession, suite: Suite, version_id: int, agent: AgentRow
     ) -> tuple[AssetVersionRow, AssetRow]:
+        """A dataset version of the agent's own project."""
         version = await session.get(AssetVersionRow, version_id)
         asset = await session.get(AssetRow, version.asset_id) if version else None
-        if version is None or asset is None or asset.kind != "dataset":
+        if (
+            version is None
+            or asset is None
+            or asset.kind != "dataset"
+            or asset.project_id != agent.project_id
+        ):
             raise InvalidInputError(f"dataset version {version_id} does not exist")
         missing = [
             name
@@ -129,7 +138,7 @@ class GateSettingsService:
         dataset = suite.dataset.path
         if settings.dataset_version_id is not None:
             version, asset = await self._dataset(
-                session, suite, settings.dataset_version_id
+                session, suite, settings.dataset_version_id, agent
             )
             dataset = f"{asset.name}@{version.number}"
         latency = suite.checks.latency
@@ -145,8 +154,3 @@ class GateSettingsService:
             required_fields=SuiteStore.required_fields(suite),
             dataset=dataset,
         )
-
-    @staticmethod
-    async def _agent(session: AsyncSession, team_slug: str, slug: str) -> AgentRow:
-        team = await RegistryService.find_team(session, team_slug)
-        return await RegistryService.find_agent(session, team, slug)

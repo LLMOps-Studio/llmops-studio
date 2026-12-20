@@ -25,7 +25,7 @@ class GateCommand:
         self._client = client
 
     def run(self, arguments: argparse.Namespace) -> GateOutcome:
-        target = AgentTarget.parse(arguments.target)
+        target = AgentTarget.parse(arguments.target, arguments.project)
         if arguments.spec:
             if target.number is not None:
                 raise CliError("give team/agent with --spec, not a version")
@@ -79,6 +79,10 @@ class Cli:
         gate = commands.add_parser("gate", help="run the release gate of a version")
         gate.add_argument("target", help="team/agent@vN, or team/agent with --spec")
         gate.add_argument("--spec", help="agent spec YAML to register first")
+        gate.add_argument(
+            "--project",
+            help="project of the agent; then the target may be agent@vN",
+        )
         gate.add_argument(
             "--suite", default="", help="suite name (default: agent type)"
         )

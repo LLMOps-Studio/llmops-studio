@@ -116,6 +116,7 @@ class TestCodeGate:
             suites_dir=str(ROOT / "suites"),
         ) as (admin, studio):
             admin.post("/api/v1/teams", json={"slug": "platform", "name": "Platform"})
+            StudioTestClient.join(admin, "platform")
             admin.post(
                 "/api/v1/teams/platform/agents",
                 json={"slug": "reviewer", "type": "code"},

@@ -27,14 +27,16 @@ class StudioClient:
 
     def push_version(self, target: AgentTarget, spec: dict[str, Any]) -> dict:
         """Register a version; the same spec returns the existing version."""
-        return self._call("POST", f"{target.path}/versions", json=spec)
+        return self._call(
+            "POST", f"{target.path}/versions", params=target.params, json=spec
+        )
 
     def start_gate(
         self, target: AgentTarget, suite: str, baseline: str | int | None, force: bool
     ) -> dict:
         body = {"suite": suite, "baseline": baseline, "force": force}
         path = f"{target.path}/versions/{target.number}/gates"
-        return self._call("POST", path, json=body)
+        return self._call("POST", path, params=target.params, json=body)
 
     def wait_gate(self, gate: dict, timeout_s: float) -> GateOutcome:
         deadline = time.monotonic() + timeout_s

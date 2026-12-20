@@ -7,8 +7,10 @@ from llmops_studio.gates import GateRunRecord
 
 
 class FleetEntry(BaseModel):
-    ref: str  # team/agent@vN
-    team: str
+    ref: str  # project/agent@vN
+    project: str
+    # The team of the project; None for a personal project.
+    team: str | None
     agent: str
     agent_type: AgentType
     number: int

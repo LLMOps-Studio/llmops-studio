@@ -9,6 +9,8 @@ roles:
       - version.read
       - gate.read
       - run.read
+      # Datasets, corpora and prompts of the project.
+      - asset.read
   engineer:
     extends: viewer
     permissions:
@@ -19,6 +21,8 @@ roles:
       - run.create
       # Datasets, corpora and prompts of the project.
       - asset.write
+      # Create, rename and archive the team's projects.
+      - project.write
   lead:
     extends: engineer
     permissions:

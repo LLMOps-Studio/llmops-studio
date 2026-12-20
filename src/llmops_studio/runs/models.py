@@ -36,6 +36,8 @@ class NodeRunRecord(BaseModel):
 
 class RunSummary(BaseModel):
     id: str
+    # The project slug of the run.
+    project: str | None = None
     workflow_name: str
     status: RunStatus
     created_at: datetime

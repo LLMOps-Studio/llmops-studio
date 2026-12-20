@@ -25,13 +25,16 @@ from llmops_studio.engine import NodeCatalog
 from llmops_studio.errors import StudioError
 from llmops_studio.routes import (
     AdminRoutes,
+    AgentDatasetRoutes,
     AgentRoutes,
     AssetRoutes,
     AuthRoutes,
     CatalogRoutes,
     FleetRoutes,
     GateRoutes,
+    ImportRoutes,
     NodeRoutes,
+    ProjectRoutes,
     PromptRoutes,
     ProviderRoutes,
     RunRoutes,
@@ -87,14 +90,19 @@ class StudioApp(StudioServices):
             SystemRoutes(self.system, self.authenticator),
             AuthRoutes(self.auth, self.authenticator, self.policy),
             AdminRoutes(self.auth, self.audit, self.authenticator, self.policy),
+            ProjectRoutes(self.projects, self.authenticator),
             AgentRoutes(self.registry, self.authenticator),
-            GateRoutes(self.gates, self.gate_settings, self.authenticator),
+            GateRoutes(
+                self.gates, self.gate_settings, self.registry, self.authenticator
+            ),
+            AgentDatasetRoutes(self.agent_datasets, self.registry, self.authenticator),
             FleetRoutes(self.fleet, self.authenticator),
             CatalogRoutes(self.datasets, self.observability, self.authenticator),
             AssetRoutes(self.assets, self.authenticator),
+            ImportRoutes(self.imports, self.authenticator),
             PromptRoutes(self.prompt_store, self.prompts, self.authenticator),
             NodeRoutes(self.catalog, self.authenticator),
-            RunRoutes(self.runs, self.stream, self.authenticator, self.policy),
+            RunRoutes(self.runs, self.stream, self.authenticator),
             WorkflowRoutes(self.workflows, self.authenticator),
             ProviderRoutes(self.providers, self.authenticator),
         ):

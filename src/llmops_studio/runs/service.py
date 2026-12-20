@@ -1,7 +1,9 @@
 """Starts workflow runs and keeps their records."""
 
 import uuid
+from typing import ClassVar
 
+from llmops_studio.auth import AccessPolicy, Principal
 from llmops_studio.client.lab_directory import LabDirectory
 from llmops_studio.engine import (
     NodeCatalog,
@@ -11,6 +13,7 @@ from llmops_studio.engine import (
     WorkflowValidator,
 )
 from llmops_studio.errors import InvalidInputError, InvalidWorkflowError
+from llmops_studio.projects import ProjectScope
 from llmops_studio.workflows import WorkflowStore
 
 from .compare import RunComparer
@@ -29,7 +32,14 @@ from .usage import UsageMeter, UsagePricing
 
 
 class RunService:
-    """Validates a workflow, records the run and hands it to the launcher."""
+    """Validates a workflow, records the run and hands it to the launcher.
+
+    Each run belongs to a project. A user reads the runs of the projects
+    that they see; a run reads only the uploaded files of its own project.
+    """
+
+    # Node config fields that name an uploaded file by its sha256.
+    FILE_FIELDS: ClassVar[tuple[str, ...]] = ("sha256", "corpus_sha256")
 
     def __init__(
         self,
@@ -37,9 +47,11 @@ class RunService:
         store: RunStore,
         launcher: RunLauncher,
         labs: LabDirectory | None = None,
+        policy: AccessPolicy | None = None,
     ) -> None:
         self._catalog = catalog
         self._store = store
+        self._scope = ProjectScope(policy or AccessPolicy.load())
         self._launcher = launcher
         self._validator = WorkflowValidator(catalog)
         # None: no check that the labs of a workflow run (tests, dev).
@@ -50,12 +62,47 @@ class RunService:
     def validate(self, workflow: Workflow) -> list[ValidationIssue]:
         return self._validator.validate(workflow)
 
-    async def start(self, request: RunRequest) -> RunAccepted:
-        run_id = await self.prepare(request)
+    # ---------------------------------------------------------- projects
+
+    async def project_id(
+        self,
+        principal: Principal,
+        project: str | None,
+        permission: str,
+        workflow_version_id: int | None = None,
+    ) -> int:
+        """The id of the project to write a run to. A run of a saved
+        workflow goes to the workflow's project."""
+        if workflow_version_id is not None:
+            saved = await self._store.workflow_project(workflow_version_id)
+            if saved is not None and project not in (None, saved):
+                raise InvalidInputError(
+                    f"saved workflow version {workflow_version_id} is in project"
+                    f" '{saved}', not '{project}'"
+                )
+            project = saved or project
+        async with self._store.database.session() as session, session.begin():
+            row = await self._scope.require(session, principal, project, permission)
+            return row.id
+
+    async def project_ids(self, principal: Principal, project: str | None) -> list[int]:
+        async with self._store.database.session() as session:
+            return await self._scope.ids(session, principal, project)
+
+    async def require_read(self, principal: Principal, run_id: str) -> None:
+        """404 when the run's project is not one that the user sees."""
+        async with self._store.database.session() as session:
+            project = await self._store.project_of(session, run_id)
+            await self._scope.check(session, principal, project, "run.read")
+
+    # -------------------------------------------------------------- runs
+
+    async def start(self, request: RunRequest, project_id: int) -> RunAccepted:
+        run_id = await self.prepare(request, project_id)
         self.launch(run_id)
         return RunAccepted(run_id=run_id, status=RunStatus.RUNNING)
 
-    async def prepare(self, request: RunRequest) -> str:
+    async def prepare(self, request: RunRequest, project_id: int) -> str:
         """Validate the workflow and record the run; it does not start yet."""
         issues = self.validate(request.workflow)
         if issues:
@@ -64,6 +111,7 @@ class RunService:
                 [issue.model_dump() for issue in issues],
             )
         await self._check_labs(request.workflow)
+        await self._check_files(request.workflow, project_id)
         if request.workflow_version_id is not None:
             saved = await self._store.version_hash(request.workflow_version_id)
             if saved != WorkflowStore.content_hash(request.workflow):
@@ -73,9 +121,28 @@ class RunService:
                 )
         run_id = uuid.uuid4().hex
         await self._store.create(
-            run_id, request.workflow, request.params, request.workflow_version_id
+            run_id,
+            request.workflow,
+            request.params,
+            project_id,
+            request.workflow_version_id,
         )
         return run_id
+
+    async def _check_files(self, workflow: Workflow, project_id: int) -> None:
+        """A node reads only the uploaded files of the run's project."""
+        sha256s = {
+            value
+            for node in workflow.nodes
+            for name in self.FILE_FIELDS
+            if isinstance(value := node.config.get(name), str) and value
+        }
+        foreign = await self._store.foreign_files(project_id, sha256s)
+        if foreign:
+            raise InvalidInputError(
+                "the project has no dataset or corpus with sha256 "
+                + ", ".join(sha[:12] for sha in foreign)
+            )
 
     async def _check_labs(self, workflow: Workflow) -> None:
         """A lab node needs its lab: refuse the run before it starts."""
@@ -104,9 +171,12 @@ class RunService:
         return record
 
     async def list(
-        self, limit: int = 50, workflow_id: int | None = None
+        self,
+        limit: int = 50,
+        workflow_id: int | None = None,
+        project_ids: list[int] | None = None,
     ) -> list[RunSummary]:
-        return await self._store.list(limit, workflow_id)
+        return await self._store.list(limit, workflow_id, project_ids)
 
     async def compare(self, a: str, b: str) -> RunComparison:
         return RunComparer().compare(await self._store.get(a), await self._store.get(b))
