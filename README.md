@@ -237,11 +237,11 @@ llmops gate support/refund-bot@v3 --format json --output report.json
 llmops gate refund-bot@v3 --project support
 ```
 
-The target is `team/agent[@vN]` (the project of the team) or, with `--project`, `agent[@vN]`.
+The target is `project/agent[@vN]`, as a gate report names a version, or, with `--project`, `agent[@vN]`. A team project has the slug of its team, so `team/agent` names the agent of the team's project.
 
 | Option | Default | Function |
 |---|---|---|
-| `--project` | | The project of the agent. With a `team/agent` target, it selects one of the team's projects. |
+| `--project` | | The project of the agent. Then the target can be `agent[@vN]`. |
 | `--spec` | | Register this spec first (target without `@vN`). |
 | `--suite` | agent type | Suite name. |
 | `--baseline` | `production` | `production`, a version number, or `none`. |
@@ -269,7 +269,7 @@ The target is `team/agent[@vN]` (the project of the team) or, with `--project`, 
 
 | Input | Default | Function |
 |---|---|---|
-| `target` | | `team/agent` (with `spec`) or `team/agent@vN`. |
+| `target` | | `project/agent` (with `spec`) or `project/agent@vN`. |
 | `spec`, `suite`, `baseline`, `timeout` | | The same as the CLI options. |
 | `fail-on-block` | `true` | Fail the step on `FAIL` or `NOT_ENOUGH_DATA`. |
 

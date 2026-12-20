@@ -110,6 +110,20 @@ class TestAgentTarget:
         assert AgentTarget.parse("support/refund-bot@v12").number == 12
         assert AgentTarget.parse("support/refund-bot").number is None
 
+    def test_the_prefix_is_the_project(self):
+        """A team with more projects: the old team address answers 409,
+        so the target always goes to the project address."""
+        target = AgentTarget.parse("refunds/refund-bot@v2")
+        assert target.path == "/api/v1/agents/refund-bot"
+        assert target.params == {"project": "refunds"}
+        assert AgentTarget.parse("refund-bot", project="refunds") == target.model_copy(
+            update={"number": None}
+        )
+
+    def test_a_prefix_and_another_project_are_refused(self):
+        with pytest.raises(CliError, match="--project names 'other'"):
+            AgentTarget.parse("refunds/refund-bot", project="other")
+
     @pytest.mark.parametrize("text", ["support", "Support/x", "a/b@3", "a/b/c"])
     def test_invalid(self, text):
         with pytest.raises(CliError):

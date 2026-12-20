@@ -1,5 +1,6 @@
 """Chat calls through llmops-gateway (OpenAI-compatible API)."""
 
+import logging
 import os
 import time
 from typing import Any
@@ -9,6 +10,8 @@ from llmops_common.client.auth import GatewayAuth
 
 from .models import ChatMessage, ChatReply
 from .stream import ChatStreamReader
+
+logger = logging.getLogger(__name__)
 
 
 class GatewayChatClient:
@@ -73,7 +76,8 @@ class GatewayChatClient:
             response = await self._client.get("/v1/models", timeout=5.0)
             response.raise_for_status()
             return sorted(item["id"] for item in response.json().get("data", []))
-        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+            logger.warning("Cannot list the models of the gateway: %r", error)
             return None
 
     async def model_providers(self) -> dict[str, str] | None:
