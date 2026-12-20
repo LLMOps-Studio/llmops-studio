@@ -28,13 +28,13 @@ class GateCommand:
         target = AgentTarget.parse(arguments.target, arguments.project)
         if arguments.spec:
             if target.number is not None:
-                raise CliError("give team/agent with --spec, not a version")
+                raise CliError("give project/agent with --spec, not a version")
             version = self._client.push_version(target, self.read_spec(arguments.spec))
             target.number = version["number"]
             state = "new" if version["created"] else "unchanged"
             self.log(f"{version['ref']} ({state}, {version['content_hash'][:12]})")
         elif target.number is None:
-            raise CliError("give team/agent@vN, or team/agent with --spec")
+            raise CliError("give project/agent@vN, or project/agent with --spec")
 
         gate = self._client.start_gate(
             target, arguments.suite, self.baseline(arguments.baseline), arguments.force
@@ -77,7 +77,9 @@ class Cli:
         )
         commands = parser.add_subparsers(dest="command", required=True)
         gate = commands.add_parser("gate", help="run the release gate of a version")
-        gate.add_argument("target", help="team/agent@vN, or team/agent with --spec")
+        gate.add_argument(
+            "target", help="project/agent@vN, or project/agent with --spec"
+        )
         gate.add_argument("--spec", help="agent spec YAML to register first")
         gate.add_argument(
             "--project",
