@@ -4,6 +4,8 @@ import pytest
 from gate_setup import AGENT, GateStudio
 from test_assets import Jsonl
 
+from llmops_studio.gates import GateSettings, SuiteStore
+
 SETTINGS = AGENT + "/gate-settings"
 
 
@@ -50,6 +52,7 @@ class TestGateSettings:
             ({"suite": "tickets", "rates": {"determinism": 0.9}}, "no determinism"),
             ({"suite": "tickets", "rates": {"speed": 0.9}}, "not a rate check"),
             ({"suite": "tickets", "p95_max_s": 6}, "would loosen"),
+            ({"suite": "tickets", "margin": 0.06}, "would loosen"),
         ],
     )
     def test_loosening_is_refused(self, gates, body, message):
@@ -57,6 +60,17 @@ class TestGateSettings:
 
         assert response.status_code == 422
         assert message in response.json()["error"]["message"]
+
+    def test_stricter_margin_reaches_the_suite(self, gates):
+        """S5: with margin 0.03 a drop of 4 points does not pass."""
+        body = {"suite": "tickets", "margin": 0.03}
+        view = gates.users["lead"].put(SETTINGS, json=body).json()
+
+        assert view["settings"]["margin"] == 0.03
+        assert view["suite_margin"] == 0.05
+        suite = gates.studio.suites.load("tickets")
+        resolved = SuiteStore.resolve(suite, GateSettings(margin=0.03), None)
+        assert resolved.checks.vs_baseline.margin == 0.03
 
     def test_only_a_lead_sets_them(self, gates):
         body = {"suite": "tickets", "rates": {"match": 0.7}}

@@ -105,7 +105,9 @@ class GateService(RunFinisher):
         workflow = SuiteCompiler(suite).compile(
             candidate_ref, candidate_spec, baseline_spec
         )
-        run_id = await self._runs.prepare(RunRequest(workflow=workflow), project_id)
+        run_id = await self._runs.prepare(
+            RunRequest(workflow=workflow), project_id, principal
+        )
         async with self._database.session() as session, session.begin():
             row = GateRunRow(
                 agent_version_id=version.id,
@@ -127,6 +129,7 @@ class GateService(RunFinisher):
                 "gate.run",
                 f"version:{candidate_ref}",
                 detail={"suite": suite.ref, "run_id": run_id},
+                project_id=project_id,
             )
             record = await self._record(session, row)
         self._runs.launch(run_id)

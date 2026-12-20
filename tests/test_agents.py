@@ -56,6 +56,17 @@ def team(tmp_path):
             user = TestClient(admin.app)
             StudioTestClient.sign_in(user, username, PASSWORD)
             clients[username] = user
+            if role != "lead":
+                # The admin is not in the team; the team lead gives the role.
+                assert (
+                    clients["alice"]
+                    .put(
+                        f"/api/v1/projects/support/members/{username}",
+                        json={"role": role},
+                    )
+                    .status_code
+                    == 200
+                )
         clients["bob"].post(
             "/api/v1/teams/support/agents", json={"slug": "refund-bot", "type": "chat"}
         )

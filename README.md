@@ -14,6 +14,9 @@
 - [Role in LLMOps Studio](#role-in-llmops-studio)
 - [Quick start](#quick-start)
 - [Sign-in and access](#sign-in-and-access)
+- [Projects](#projects)
+- [Team work](#team-work)
+- [Golden sets from traces](#golden-sets-from-traces)
 - [Agent registry](#agent-registry)
 - [Release gates](#release-gates)
 - [CLI: llmops gate](#cli-llmops-gate)
@@ -86,18 +89,21 @@ uvicorn llmops_studio.app:app --reload --port 8000
 | Client | Credential | Notes |
 |---|---|---|
 | Browser (studio-ui) | Cookie `studio_session` (httpOnly, SameSite=Strict) | A request that changes data must send the value of the `studio_csrf` cookie in the `X-CSRF-Token` header. |
-| CI, scripts | `Authorization: Bearer lst_xxxx.<secret>` | Make a key with `POST /api/v1/me/api-keys`. The server keeps only a hash. The key has the access of its user. |
+| CI, scripts | `Authorization: Bearer lst_xxxx.<secret>` | Make a key with `POST /api/v1/me/api-keys`. The server keeps only a hash. The key has the access of its user. A project key (`project`, `role`) works in that project only, with a role that is not higher than the role of its user. A project key is never an admin key. |
 
 Too many failed sign-ins from one address or for one user name cause a temporary block.
 
-Roles apply to one team. A role includes the permissions of the roles below it.
+A team role gives access to the team. A project role gives access to one team project. A team lead is a lead in every project of the team. A role includes the permissions of the roles above it in the table.
 
-| Role | Permissions |
+| Project role | Permissions |
 |---|---|
-| `viewer` | Read the team, agents, versions, gates and runs. |
-| `engineer` | `viewer`, and: make agents and versions, move a version to `candidate`, start gates and runs. |
-| `lead` | `engineer`, and: change agents and team members, promote to `production`, retire versions. |
-| Platform admin | Users, teams, the audit log, gate overrides. An admin sees a team project only as a member of the team. |
+| `viewer` | Read the agents, versions, gates, runs, datasets, prompts and notes of the project. |
+| `reviewer` | `viewer`, and: start gates, write notes. A reviewer cannot change agents, versions or datasets. |
+| `engineer` | `reviewer`, and: make agents, versions, datasets, prompts, workflows and team projects, move a version to `candidate`, start runs, use the labs. |
+| `lead` | `engineer`, and: promote to `production`, retire versions, mark the official golden set, add and remove project members. |
+| Platform admin | Users, teams, providers, the audit log, gate overrides. An admin sees a team project only as a member of the team. |
+
+The permissions are in `roles.yaml`. You can change them there.
 
 ## Projects
 
@@ -106,13 +112,27 @@ A project holds agents, datasets, corpora, prompts, workflows and runs. There ar
 | Kind | Owner | Who sees it |
 |---|---|---|
 | Personal | One user | That user only. The first sign-in makes one (`<username>-personal`). A user with no team works here. |
-| Team | One team | The members of the team, with their team role. A new team gets a team project with the slug of the team. |
+| Team | One team | The members of the team see its name. Only a member with a project role (or a team lead) can open it. A new team gets a team project with the slug of the team. The user who makes a team project is its lead. |
 
-- A project that you do not see answers 404, also when you know its address.
+- A project of another team answers 404, also when you know its address.
+- A team project in which you have no role shows `member: false`. Its contents answer 403.
+- Project members: `GET /api/v1/projects/{slug}/members`, `PUT` and `DELETE /api/v1/projects/{slug}/members/{username}`. The user must be in the team first (409). A user who leaves the team loses all roles in the projects of the team at once.
 - A request selects the project with `?project=<slug>`. A list without it shows all projects that you see. A write without it goes to your personal project. `?project=*` is all projects.
 - The same name can be in two projects. A gate setting, a `prompt_ref` or a `corpus_ref` of another project gets 422 or 404. A run reads only the files of its own project.
 - An archived project keeps its data and refuses writes (409). There is no delete.
 - The last lead of a team cannot leave the team or lose the lead role (409). Add a new lead first.
+
+## Team work
+
+| Feature | API | Who |
+|---|---|---|
+| Activity of a project | `GET /api/v1/projects/{slug}/activity?user=&kind=&before=&limit=` | Members of the project. The entries are from the audit log, newest first. `kind` is the first part of the action, for example `gate` or `version`. |
+| Official golden set | `PUT /api/v1/assets/{id}/official` (`version`, `reason`; `null` clears it) | Project lead (`dataset.mark_official`). Datasets only. |
+| Notes | `GET` and `POST /api/v1/notes?project=` on an agent, a version, a gate run or a dataset version | All members read. `reviewer` and up write. A note does not change. There are no threads and no notifications. |
+| Provider access | `GET /api/v1/admin/provider-access`, `PUT /api/v1/admin/provider-access/{provider}` (`projects`; `null` opens it to all projects) | Platform admin. A run, a gate or a lab call of another project gets 403 and the audit entry `provider.denied`. `GET /api/v1/models?project=` shows only the models that the project can use. |
+| Lab calls | `/api/v1/labs/{lab}/{path}?project=` (`rag`, `prompt`, `schema`, `memory`, `review`) | `GET`: members of the project. Other methods: `engineer` and up (`lab.use`). The studio checks the provider of each model and refuses a corpus or dataset sha256 of another project. Then it sends the call to the lab. The studio does not keep a run record. |
+
+A gate setting can also set `margin`, the largest drop from the baseline that the gate accepts. The value must be lower than the margin of the suite.
 
 ## Golden sets from traces
 
@@ -211,11 +231,11 @@ llmops gate support/refund-bot@v3 --format json --output report.json
 llmops gate refund-bot@v3 --project support
 ```
 
-The target is `team/agent[@vN]` (the project of the team) or, with `--project`, `agent[@vN]`.
+The target is `project/agent[@vN]`, as a gate report names a version, or, with `--project`, `agent[@vN]`. A team project has the slug of its team, so `team/agent` names the agent of the team's project.
 
 | Option | Default | Function |
 |---|---|---|
-| `--project` | | The project of the agent. With a `team/agent` target, it selects one of the team's projects. |
+| `--project` | | The project of the agent. Then the target can be `agent[@vN]`. |
 | `--spec` | | Register this spec first (target without `@vN`). |
 | `--suite` | agent type | Suite name. |
 | `--baseline` | `production` | `production`, a version number, or `none`. |
@@ -243,7 +263,7 @@ The target is `team/agent[@vN]` (the project of the team) or, with `--project`, 
 
 | Input | Default | Function |
 |---|---|---|
-| `target` | | `team/agent` (with `spec`) or `team/agent@vN`. |
+| `target` | | `project/agent` (with `spec`) or `project/agent@vN`. |
 | `spec`, `suite`, `baseline`, `timeout` | | The same as the CLI options. |
 | `fail-on-block` | `true` | Fail the step on `FAIL` or `NOT_ENOUGH_DATA`. |
 
@@ -392,6 +412,7 @@ The tests use SQLite in memory or in `/dev/shm`, `fakeredis` for Valkey, fake la
 
 - An SSE client that connects late does not get the earlier events of a run. The first event is a snapshot of the run, thus the client has the current state.
 - A lab node calls its lab one time, with no retry.
+- The lab ports (8002 to 8006) stay open for development. A direct call to a lab does not go through the role and provider checks. Close these ports in production.
 
 ## License
 

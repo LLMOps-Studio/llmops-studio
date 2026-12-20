@@ -68,7 +68,7 @@ class RunRoutes:
         project_id = await self._service.project_id(
             principal, project, "run.create", body.workflow_version_id
         )
-        return await self._service.start(body, project_id)
+        return await self._service.start(body, project_id, principal)
 
     async def list_runs(
         self,

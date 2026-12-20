@@ -2,6 +2,8 @@
 
 from typing import Any, Protocol
 
+from llmops_studio.auth import Principal
+
 from .models import ModelUsage, NodeRunRecord, RunUsage
 
 
@@ -9,6 +11,15 @@ class UsagePricing(Protocol):
     """Gives the provider and the cost of each model (providers package)."""
 
     async def price(self, usage: RunUsage) -> RunUsage: ...
+
+
+class ProviderGuard(Protocol):
+    """Refuses models whose provider the project may not use (providers
+    package)."""
+
+    async def check(
+        self, principal: Principal, project_id: int, models: set[str]
+    ) -> None: ...
 
 
 class UsageMeter:

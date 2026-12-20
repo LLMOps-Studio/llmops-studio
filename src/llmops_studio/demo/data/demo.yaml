@@ -1,4 +1,5 @@
-# Sample data of the demo: one team, two users, two agents.
+# Sample data of the demo: one team, two users, two agents, and the
+# teams, projects and personas of the Stage 3 scenarios (end of file).
 # refund-bot v1 has a weak prompt (it fails the chat gate on llama3.2:3b);
 # v2 states the policy in steps (it passes). The gates run in the demo,
 # not here.
@@ -35,3 +36,48 @@ agents:
     description: Reads a support ticket and returns its fields as JSON.
     on_call: "#support-oncall"
     versions: []
+
+# Stage 3: a second team, two projects per team and the personas. A team
+# lead leads every project of the team; the others have project roles.
+# Ali is in the team but in no project: he sees the names only.
+teams:
+  - {slug: knowledge, name: Knowledge}
+projects:
+  - {slug: refund-assistant, name: Refund assistant, team: support}
+  - {slug: ticket-triage, name: Ticket triage, team: support}
+  - {slug: it-helpdesk-qa, name: IT helpdesk QA, team: knowledge}
+  - {slug: hr-policy-qa, name: HR policy QA, team: knowledge}
+personas:
+  - username: can
+    display_name: Can (engineer)
+    team: support
+    team_role: engineer
+    projects: {support: engineer, refund-assistant: engineer}
+  - username: ece
+    display_name: Ece (engineer)
+    team: support
+    team_role: engineer
+    projects: {ticket-triage: engineer, refund-assistant: viewer}
+  - username: murat
+    display_name: Murat (reviewer)
+    team: support
+    team_role: viewer
+    projects: {support: reviewer, refund-assistant: reviewer}
+  - username: ali
+    display_name: Ali (no project)
+    team: support
+    team_role: viewer
+  - username: okan
+    display_name: Okan (moves team)
+    team: support
+    team_role: engineer
+    projects: {ticket-triage: engineer}
+  - username: ayse
+    display_name: Ayse (Knowledge lead)
+    team: knowledge
+    team_role: lead
+  - username: burak
+    display_name: Burak (engineer)
+    team: knowledge
+    team_role: engineer
+    projects: {it-helpdesk-qa: engineer}

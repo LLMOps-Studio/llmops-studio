@@ -7,6 +7,8 @@ from llmops_studio.auth import Authenticator
 from llmops_studio.providers import (
     EgressChange,
     PriceList,
+    ProviderAccess,
+    ProviderAccessChange,
     ProviderReport,
     ProviderService,
 )
@@ -25,6 +27,18 @@ class ProviderRoutes:
         )
         self.router.add_api_route(
             "/prices", self.prices, methods=["GET"], response_model=PriceList
+        )
+        self.router.add_api_route(
+            "/provider-access",
+            self.access,
+            methods=["GET"],
+            response_model=list[ProviderAccess],
+        )
+        self.router.add_api_route(
+            "/provider-access/{provider}",
+            self.set_access,
+            methods=["PUT"],
+            response_model=list[ProviderAccess],
         )
         self.router.add_api_route(
             "/prices", self.set_prices, methods=["PUT"], response_model=PriceList
@@ -46,3 +60,16 @@ class ProviderRoutes:
     async def set_prices(self, body: PriceList, request: Request) -> PriceList:
         """Set the price per 1M tokens of providers (audit: provider.prices)."""
         return await self._service.set_prices(await self._auth.principal(request), body)
+
+    async def access(self, request: Request) -> list[ProviderAccess]:
+        """The providers that only some projects may use."""
+        return await self._service.access(await self._auth.principal(request))
+
+    async def set_access(
+        self, provider: str, body: ProviderAccessChange, request: Request
+    ) -> list[ProviderAccess]:
+        """Open a provider to some projects only, or to every project
+        (``projects`` null). Audit: provider.projects."""
+        return await self._service.set_access(
+            await self._auth.principal(request), provider, body
+        )

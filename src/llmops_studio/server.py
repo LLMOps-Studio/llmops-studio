@@ -33,7 +33,9 @@ from llmops_studio.routes import (
     FleetRoutes,
     GateRoutes,
     ImportRoutes,
+    LabProxyRoutes,
     NodeRoutes,
+    NoteRoutes,
     ProjectRoutes,
     PromptRoutes,
     ProviderRoutes,
@@ -87,7 +89,7 @@ class StudioApp(StudioServices):
         app.add_exception_handler(StudioError, self._studio_error)
 
         for routes in (
-            SystemRoutes(self.system, self.authenticator),
+            SystemRoutes(self.system, self.providers, self.authenticator),
             AuthRoutes(self.auth, self.authenticator, self.policy),
             AdminRoutes(self.auth, self.audit, self.authenticator, self.policy),
             ProjectRoutes(self.projects, self.authenticator),
@@ -105,6 +107,8 @@ class StudioApp(StudioServices):
             RunRoutes(self.runs, self.stream, self.authenticator),
             WorkflowRoutes(self.workflows, self.authenticator),
             ProviderRoutes(self.providers, self.authenticator),
+            NoteRoutes(self.notes, self.authenticator),
+            LabProxyRoutes(self.lab_proxy, self.authenticator),
         ):
             app.include_router(routes.router)
         app.openapi = functools.partial(self._openapi_schema, app)

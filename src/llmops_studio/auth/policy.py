@@ -7,14 +7,14 @@ import yaml
 
 from llmops_studio.errors import ForbiddenError
 
-from .models import MeResponse, Principal, Role
+from .models import MeResponse, Principal, ProjectRole, Role
 
 
 class AccessPolicy:
     DEFAULT_FILE = Path(__file__).parent / "roles.yaml"
 
     def __init__(
-        self, role_permissions: dict[Role, frozenset[str]], admin_only: frozenset[str]
+        self, role_permissions: dict[str, frozenset[str]], admin_only: frozenset[str]
     ) -> None:
         self._roles = role_permissions
         self.admin_only = admin_only
@@ -23,9 +23,9 @@ class AccessPolicy:
     def load(cls, path: Path | None = None) -> "AccessPolicy":
         data = yaml.safe_load((path or cls.DEFAULT_FILE).read_text(encoding="utf-8"))
         roles: dict[str, Any] = data["roles"]
-        resolved: dict[Role, frozenset[str]] = {}
+        resolved: dict[str, frozenset[str]] = {}
         for name in roles:
-            resolved[Role(name)] = cls._resolve(roles, name, ())
+            resolved[name] = cls._resolve(roles, name, ())
         return cls(resolved, frozenset(data.get("admin_only", [])))
 
     @classmethod
@@ -41,14 +41,18 @@ class AccessPolicy:
             permissions |= cls._resolve(roles, parent, (*seen, name))
         return permissions
 
-    def permissions(self, role: Role) -> frozenset[str]:
-        return self._roles.get(role, frozenset())
+    def permissions(self, role: Role | ProjectRole) -> frozenset[str]:
+        """The permissions of a team role or a project role."""
+        return self._roles.get(role.value, frozenset())
 
     def allows(self, principal: Principal, permission: str, team: str | None) -> bool:
         """``team`` None: the permission in at least one team."""
         if principal.is_admin:
             return True
         if permission in self.admin_only:
+            return False
+        if principal.key_project is not None and permission != "team.read":
+            # A project key acts in its project only (ProjectScope).
             return False
         if team is None:
             return any(
@@ -78,4 +82,9 @@ class AccessPolicy:
                 for team, role in principal.roles.items()
             },
             admin_permissions=sorted(self.admin_only) if principal.is_admin else [],
+            project_roles=principal.project_roles,
+            project_permissions={
+                project: sorted(self.permissions(role))
+                for project, role in principal.project_roles.items()
+            },
         )

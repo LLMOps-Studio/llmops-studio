@@ -5,7 +5,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from llmops_studio.agents import AgentType
-from llmops_studio.auth.models import Role
+from llmops_studio.auth.models import ProjectRole, Role
 
 
 class DemoUser(BaseModel):
@@ -28,10 +28,34 @@ class DemoTeam(BaseModel):
     name: str
 
 
+class DemoProject(BaseModel):
+    """One more team project; the team must exist."""
+
+    slug: str
+    name: str
+    team: str
+    description: str = ""
+
+
+class DemoPersona(BaseModel):
+    """A user of the Stage 3 scenarios: a team role and project roles. A
+    team member with no project role sees the project's name only."""
+
+    username: str
+    display_name: str
+    team: str
+    team_role: Role
+    projects: dict[str, ProjectRole] = {}
+
+
 class DemoData(BaseModel):
     team: DemoTeam
     users: list[DemoUser]
     agents: list[DemoAgent]
+    # Stage 3: more teams, projects and the persona users.
+    teams: list[DemoTeam] = []
+    projects: list[DemoProject] = []
+    personas: list[DemoPersona] = []
 
     def with_model(self, model: str) -> "DemoData":
         """A copy in which every version spec uses ``model``."""

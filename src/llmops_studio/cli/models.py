@@ -18,14 +18,15 @@ class ExitCode(IntEnum):
 
 
 class AgentTarget(BaseModel):
-    """``team/agent[@vN]``, or with ``--project`` also ``agent[@vN]``."""
+    """``project/agent[@vN]``, as a gate report names a version, or
+    ``agent[@vN]`` with ``--project``. A team project has the slug of its
+    team, so ``team/agent`` still names the agent of the team's project."""
 
     PATTERN: ClassVar[re.Pattern[str]] = re.compile(
         r"^(?:([a-z0-9][a-z0-9-]*)/)?([a-z0-9][a-z0-9-]*)(?:@v(\d+))?$"
     )
 
-    team: str | None = None
-    project: str | None = None
+    project: str
     agent: str
     number: int | None = None
 
@@ -34,27 +35,27 @@ class AgentTarget(BaseModel):
         match = cls.PATTERN.match(text)
         if match is None or (match.group(1) is None and project is None):
             raise CliError(
-                f"'{text}' is not team/agent or team/agent@vN"
+                f"'{text}' is not project/agent or project/agent@vN"
                 " (or agent@vN with --project)"
             )
-        team, agent, number = match.groups()
+        prefix, agent, number = match.groups()
+        if prefix and project and prefix != project:
+            raise CliError(
+                f"the target names project '{prefix}' and --project names '{project}'"
+            )
         return cls(
-            team=team,
-            project=project,
+            project=prefix or project,
             agent=agent,
             number=int(number) if number else None,
         )
 
     @property
     def path(self) -> str:
-        if self.team is None:
-            return f"/api/v1/agents/{self.agent}"
-        return f"/api/v1/teams/{self.team}/agents/{self.agent}"
+        return f"/api/v1/agents/{self.agent}"
 
     @property
     def params(self) -> dict[str, str]:
-        """``?project=``; with a team, it picks one of the team's projects."""
-        return {"project": self.project} if self.project else {}
+        return {"project": self.project}
 
 
 class GateOutcome(BaseModel):

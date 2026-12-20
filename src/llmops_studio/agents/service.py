@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from typing import ClassVar
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +19,7 @@ from llmops_studio.db.tables import (
     AuditRow,
     GateRunRow,
     MembershipRow,
+    ProjectMemberRow,
     ProjectRow,
     PromptRow,
     PromptVersionRow,
@@ -146,6 +147,15 @@ class RegistryService:
                 raise NotFoundError(f"'{username}' is not in team '{team_slug}'")
             await self._keep_a_lead(session, team, membership)
             await session.delete(membership)
+            # Out of the team: out of every project of the team at once.
+            await session.execute(
+                delete(ProjectMemberRow).where(
+                    ProjectMemberRow.user_id == user.id,
+                    ProjectMemberRow.project_id.in_(
+                        select(ProjectRow.id).where(ProjectRow.team_id == team.id)
+                    ),
+                )
+            )
             AuditLog.add(
                 session,
                 principal.user_id,
@@ -214,6 +224,7 @@ class RegistryService:
                 "agent.create",
                 f"agent:{row.slug}/{body.slug}",
                 detail={"type": body.type.value},
+                project_id=row.id,
             )
             return await self._agent_record(session, row, agent)
 
@@ -310,6 +321,7 @@ class RegistryService:
                 "version.create",
                 f"version:{ref}",
                 detail={"content_hash": content_hash},
+                project_id=row.id,
             )
             record = await self._version_record(session, row, agent, version)
             return VersionCreated(created=True, **record.model_dump())
@@ -379,6 +391,7 @@ class RegistryService:
                 f"version:{ref}",
                 reason=change.reason,
                 detail={"from": current.value, "to": change.stage.value},
+                project_id=row.id,
             )
             await session.flush()
             return await self._version_record(session, row, agent, version)
@@ -489,6 +502,7 @@ class RegistryService:
                 f"version:{self.ref(project_slug, agent.slug, previous.number)}",
                 reason="replaced by a new production version",
                 detail={"from": "production", "to": "retired"},
+                project_id=agent.project_id,
             )
 
     @staticmethod

@@ -72,6 +72,12 @@ class GateStudio:
             "/api/v1/users", json={"username": username, "password": PASSWORD}
         )
         self.admin.put(f"/api/v1/teams/support/members/{username}", json={"role": role})
+        if role != "lead":
+            # A team lead leads the team's projects; the others need a
+            # project role (Stage 3).
+            self.admin.put(
+                f"/api/v1/projects/support/members/{username}", json={"role": role}
+            )
         user = TestClient(self.admin.app)
         StudioTestClient.sign_in(user, username, PASSWORD)
         self.users[username] = user

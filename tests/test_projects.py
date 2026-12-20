@@ -40,6 +40,11 @@ class World:
                 admin.put(
                     f"/api/v1/teams/{team}/members/{username}", json={"role": role}
                 )
+                if role != "lead":
+                    admin.put(
+                        f"/api/v1/projects/{team}/members/{username}",
+                        json={"role": role},
+                    )
             client = TestClient(admin.app)
             StudioTestClient.sign_in(client, username, PASSWORD)
             self.clients[username] = client

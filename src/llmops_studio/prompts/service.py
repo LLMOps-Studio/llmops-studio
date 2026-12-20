@@ -117,7 +117,11 @@ class PromptStore:
                 raise ConflictError(f"a prompt named '{body.name}' exists") from None
             await self._add_version(session, principal, prompt, body)
             AuditLog.add(
-                session, principal.user_id, "prompt.create", f"prompt:{body.name}"
+                session,
+                principal.user_id,
+                "prompt.create",
+                f"prompt:{body.name}",
+                project_id=project.id,
             )
             prompt_id = prompt.id
         return await self.get(principal, prompt_id)
@@ -145,6 +149,7 @@ class PromptStore:
                 "prompt.version",
                 f"prompt:{prompt.name}@{row.number}",
                 reason=body.note,
+                project_id=prompt.project_id,
             )
             record = await self._version_record(session, row, [])
             return PromptVersionCreated(created=True, **record.model_dump())

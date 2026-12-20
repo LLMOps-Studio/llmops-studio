@@ -32,6 +32,19 @@ class EgressChange(BaseModel):
     reason: str = Field(default="", max_length=500)
 
 
+class ProviderAccess(BaseModel):
+    """The projects that may use a provider. None: every project."""
+
+    provider: str = Field(min_length=1, max_length=64)
+    projects: list[str] | None = None
+
+
+class ProviderAccessChange(BaseModel):
+    # None: open the provider to every project again.
+    projects: list[str] | None = Field(default=None, max_length=500)
+    reason: str = Field(default="", max_length=500)
+
+
 class ProviderPrice(BaseModel):
     """Price per 1M tokens, in the currency the admin uses. 0: free."""
 

@@ -1,4 +1,8 @@
-# Team roles and what each may do in its own team.
+# Roles and what each may do. A team role (viewer, engineer, lead) is what
+# the user may do in the team; a project role (viewer, reviewer, engineer,
+# lead) is what the user may do in one team project. A team lead is a lead
+# in every project of the team. A team member without a project role sees
+# the project's name only.
 # A role includes the permissions of the roles it extends.
 # Platform admins (users.is_admin) may do everything, in every team.
 roles:
@@ -11,6 +15,12 @@ roles:
       - run.read
       # Datasets, corpora and prompts of the project.
       - asset.read
+  reviewer:
+    extends: viewer
+    permissions:
+      - gate.run
+      # Plain notes on agents, versions, gate runs and dataset versions.
+      - note.write
   engineer:
     extends: viewer
     permissions:
@@ -21,6 +31,9 @@ roles:
       - run.create
       # Datasets, corpora and prompts of the project.
       - asset.write
+      - note.write
+      # Lab calls that run a model or store a file (through the studio).
+      - lab.use
       # Create, rename and archive the team's projects.
       - project.write
   lead:
@@ -28,6 +41,10 @@ roles:
     permissions:
       - agent.update
       - team.members
+      # Add, change and remove the members of a project.
+      - project.members
+      # Mark the official version of a golden set.
+      - dataset.mark_official
       - version.promote
       - version.retire
 

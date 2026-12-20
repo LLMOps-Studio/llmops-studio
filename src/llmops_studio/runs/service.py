@@ -3,6 +3,7 @@
 import uuid
 from typing import ClassVar
 
+from llmops_studio.audit import AuditLog
 from llmops_studio.auth import AccessPolicy, Principal
 from llmops_studio.client.lab_directory import LabDirectory
 from llmops_studio.engine import (
@@ -28,7 +29,7 @@ from .models import (
 )
 from .spec_draft import VersionSpecDrafter
 from .store import RunStore
-from .usage import UsageMeter, UsagePricing
+from .usage import ProviderGuard, UsageMeter, UsagePricing
 
 
 class RunService:
@@ -58,6 +59,8 @@ class RunService:
         self.labs = labs
         # None: tokens without provider and cost.
         self.pricing: UsagePricing | None = None
+        # None: every project may use every provider (tests, dev).
+        self.access: ProviderGuard | None = None
 
     def validate(self, workflow: Workflow) -> list[ValidationIssue]:
         return self._validator.validate(workflow)
@@ -97,13 +100,33 @@ class RunService:
 
     # -------------------------------------------------------------- runs
 
-    async def start(self, request: RunRequest, project_id: int) -> RunAccepted:
-        run_id = await self.prepare(request, project_id)
+    async def start(
+        self,
+        request: RunRequest,
+        project_id: int,
+        principal: Principal | None = None,
+    ) -> RunAccepted:
+        run_id = await self.prepare(request, project_id, principal)
+        if principal is not None:
+            await AuditLog(self._store.database).record(
+                principal.user_id,
+                "run.create",
+                f"run:{run_id}",
+                detail={"workflow": request.workflow.name},
+                project_id=project_id,
+            )
         self.launch(run_id)
         return RunAccepted(run_id=run_id, status=RunStatus.RUNNING)
 
-    async def prepare(self, request: RunRequest, project_id: int) -> str:
-        """Validate the workflow and record the run; it does not start yet."""
+    async def prepare(
+        self,
+        request: RunRequest,
+        project_id: int,
+        principal: Principal | None = None,
+    ) -> str:
+        """Validate the workflow and record the run; it does not start yet.
+        ``principal``: who starts it (audit of a refused provider); None:
+        the system scheduler."""
         issues = self.validate(request.workflow)
         if issues:
             raise InvalidWorkflowError(
@@ -112,6 +135,12 @@ class RunService:
             )
         await self._check_labs(request.workflow)
         await self._check_files(request.workflow, project_id)
+        if self.access is not None:
+            await self.access.check(
+                principal or Principal.system(),
+                project_id,
+                self.models_of(request.workflow),
+            )
         if request.workflow_version_id is not None:
             saved = await self._store.version_hash(request.workflow_version_id)
             if saved != WorkflowStore.content_hash(request.workflow):
@@ -128,6 +157,24 @@ class RunService:
             request.workflow_version_id,
         )
         return run_id
+
+    @staticmethod
+    def models_of(workflow: Workflow) -> set[str]:
+        """The models that the nodes name: ``model`` and ``*_model`` fields,
+        and the alias of a model node without a model."""
+        models = {
+            value
+            for node in workflow.nodes
+            for name, value in node.config.items()
+            if (name == "model" or name.endswith("_model"))
+            and isinstance(value, str)
+            and value
+        }
+        for node in workflow.nodes:
+            alias = node.config.get("alias")
+            if node.type == "model_ref" and isinstance(alias, str) and alias:
+                models.add(node.config.get("model") or alias)
+        return models
 
     async def _check_files(self, workflow: Workflow, project_id: int) -> None:
         """A node reads only the uploaded files of the run's project."""
