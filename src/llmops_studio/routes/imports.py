@@ -18,6 +18,7 @@ from llmops_studio.imports import (
     TraceFormat,
 )
 from llmops_studio.imports.service import TraceImportService
+from llmops_studio.uploads import UploadReader
 
 
 class ImportRoutes:
@@ -72,7 +73,7 @@ class ImportRoutes:
             project,
             format,
             file.filename or "traces",
-            await file.read(),
+            await UploadReader.read(file),
         )
 
     async def get_import(self, import_id: int, request: Request) -> ImportDetail:

@@ -14,11 +14,10 @@ from llmops_studio.assets import (
     AssetVersionCreated,
     OfficialMark,
     RowsVersion,
-    UploadRules,
 )
 from llmops_studio.assets.service import AssetService
 from llmops_studio.auth import Authenticator
-from llmops_studio.errors import InvalidInputError
+from llmops_studio.uploads import UploadReader
 
 
 class AssetRoutes:
@@ -83,7 +82,7 @@ class AssetRoutes:
         ``?project=`` (default: the user's personal project). With ``suite``,
         every row must have the fields of that suite."""
         principal = await self._auth.principal(request)
-        content = await self.read(file)
+        content = await UploadReader.read(file)
         return await self._service.create(
             principal,
             kind,
@@ -118,7 +117,7 @@ class AssetRoutes:
         """A new version from a file. The same content returns the existing
         version with ``created: false``."""
         principal = await self._auth.principal(request)
-        content = await self.read(file)
+        content = await UploadReader.read(file)
         return await self._service.add_file(
             principal, asset_id, file.filename or "", content, note, suite
         )
@@ -162,13 +161,3 @@ class AssetRoutes:
             media_type=media_type,
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
-
-    @staticmethod
-    async def read(file: UploadFile) -> bytes:
-        """The upload, refused as soon as it passes the size limit."""
-        content = await file.read(UploadRules.MAX_BYTES + 1)
-        if len(content) > UploadRules.MAX_BYTES:
-            raise InvalidInputError(
-                f"the file is over the limit of {UploadRules.MAX_BYTES} bytes"
-            )
-        return content

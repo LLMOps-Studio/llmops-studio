@@ -17,9 +17,15 @@ from llmops_studio.db.tables import (
     ProjectRow,
     UserRow,
 )
-from llmops_studio.errors import ConflictError, InvalidInputError, NotFoundError
+from llmops_studio.errors import (
+    ConflictError,
+    InvalidInputError,
+    NotFoundError,
+    UnsafeFileError,
+)
 from llmops_studio.gates import SuiteStore
 from llmops_studio.projects import ProjectScope
+from llmops_studio.uploads.audit import RejectedUploads
 
 from .checks import UploadRules
 from .models import (
@@ -116,7 +122,23 @@ class AssetService:
         suite: str | None = None,
         project_slug: str | None = None,
     ) -> AssetDetail:
-        checked = self._rules.check(kind, filename, content, self._required(suite))
+        try:
+            checked = self._rules.check(kind, filename, content, self._required(suite))
+        except UnsafeFileError as error:
+            async with self._database.session() as session, session.begin():
+                project = await self._scope.require(
+                    session, principal, project_slug, "asset.write"
+                )
+                RejectedUploads.record(
+                    session,
+                    principal,
+                    project.id,
+                    f"{kind.value}:{name}",
+                    filename,
+                    content,
+                    error,
+                )
+            raise
         async with self._database.session() as session, session.begin():
             project = await self._scope.require(
                 session, principal, project_slug, "asset.write"
@@ -158,7 +180,20 @@ class AssetService:
         async with self._database.session() as session:
             asset, _ = await self._open(session, principal, asset_id, write=True)
             kind = AssetKind(asset.kind)
-        checked = self._rules.check(kind, filename, content, self._required(suite))
+        try:
+            checked = self._rules.check(kind, filename, content, self._required(suite))
+        except UnsafeFileError as error:
+            async with self._database.session() as session, session.begin():
+                RejectedUploads.record(
+                    session,
+                    principal,
+                    asset.project_id,
+                    f"{kind.value}:{asset.name}",
+                    filename,
+                    content,
+                    error,
+                )
+            raise
         return await self._new_version(principal, asset_id, checked, note)
 
     async def add_rows(

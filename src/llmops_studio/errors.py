@@ -52,6 +52,14 @@ class InvalidInputError(StudioError):
     code = "invalid_input"
 
 
+class UnsafeFileError(InvalidInputError):
+    """An upload with content that studio-core does not store: an archive,
+    a program, a pickle, or a PDF with active content. The audit log gets
+    ``upload.rejected``."""
+
+    code = "unsafe_file"
+
+
 class NotFoundError(StudioError):
     status = 404
     code = "not_found"
