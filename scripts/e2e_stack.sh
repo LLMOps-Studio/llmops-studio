@@ -52,6 +52,9 @@ post() {
     -d "$2" "$studio$1"
 }
 post /api/v1/teams '{"slug":"support","name":"Support"}' >/dev/null
+# The admin leads the team, else the team's project stays closed to it.
+curl -fsS -b "$jar" -H "X-CSRF-Token: $csrf" -H 'content-type: application/json' \
+  -X PUT -d '{"role":"lead"}' "$studio/api/v1/teams/support/members/admin" >/dev/null
 post /api/v1/teams/support/agents '{"slug":"faq-bot","type":"rag"}' >/dev/null
 post /api/v1/teams/support/agents '{"slug":"refund-bot","type":"chat"}' >/dev/null
 key="$(post /api/v1/me/api-keys '{"name":"e2e","expires_in_days":1}' | jq -r .key)"
