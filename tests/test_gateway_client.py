@@ -4,9 +4,9 @@ import json
 import httpx
 import pytest
 
-from llmops_studio.client.errors import StreamFailedError
-from llmops_studio.client.gateway import GatewayChatClient
-from llmops_studio.client.models import ChatMessage
+from evenbeam.client.errors import StreamFailedError
+from evenbeam.client.gateway import GatewayChatClient
+from evenbeam.client.models import ChatMessage
 
 
 class TestGatewayClient:
@@ -105,7 +105,7 @@ class TestStreamedChat:
             {
                 "choices": [],
                 "usage": {"prompt_tokens": 7, "completion_tokens": 2},
-                "x_llmops": {"upstream_s": 0.4, "first_token_s": 0.1},
+                "x_evenbeam": {"upstream_s": 0.4, "first_token_s": 0.1},
             },
         )
 

@@ -7,8 +7,8 @@ from fastapi.testclient import TestClient
 from node_fakes import FakeChatClient, TicketDataset
 from studio_client import StudioTestClient
 
-from llmops_studio.auth import Principal
-from llmops_studio.nodes import StudioCatalog
+from evenbeam.auth import Principal
+from evenbeam.nodes import StudioCatalog
 
 PASSWORD = "a-long-password-1"
 AGENT = "/api/v1/teams/support/agents/triage"

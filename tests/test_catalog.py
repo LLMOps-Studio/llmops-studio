@@ -5,8 +5,8 @@ from fastapi.testclient import TestClient
 from gate_setup import AGENT, PASSWORD, GateStudio
 from studio_client import StudioTestClient
 
-from llmops_studio.observability import Histogram, ObservabilityService
-from llmops_studio.system import RunCounts
+from evenbeam.observability import Histogram, ObservabilityService
+from evenbeam.system import RunCounts
 
 
 @pytest.fixture

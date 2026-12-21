@@ -2,7 +2,7 @@
 
 import os
 
-from llmops_studio.client.labs import LabClient
+from evenbeam.client.labs import LabClient
 
 # Nothing listens on port 9 here: the gateway and the labs are absent,
 # also when a developer runs them locally.

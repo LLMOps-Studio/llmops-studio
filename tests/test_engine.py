@@ -4,7 +4,7 @@ import time
 import pytest
 from engine_fakes import FakeCatalog, FlakyNode, RecordingObserver, SourceNode
 
-from llmops_studio.engine import (
+from evenbeam.engine import (
     DuplicateNodeTypeError,
     NodeRunStatus,
     RunStatus,

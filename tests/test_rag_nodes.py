@@ -5,19 +5,19 @@ import json
 
 import httpx
 
-from llmops_studio.assets import MediaType, UploadStorage
-from llmops_studio.client.labs import LabClient
-from llmops_studio.client.models import ChatReply
-from llmops_studio.engine import (
+from evenbeam.assets import MediaType, UploadStorage
+from evenbeam.client.labs import LabClient
+from evenbeam.client.models import ChatReply
+from evenbeam.engine import (
     RunStatus,
     Workflow,
     WorkflowEdge,
     WorkflowExecutor,
     WorkflowNode,
 )
-from llmops_studio.nodes import StudioCatalog
-from llmops_studio.runs.models import NodeRunRecord
-from llmops_studio.runs.usage import UsageMeter
+from evenbeam.nodes import StudioCatalog
+from evenbeam.runs.models import NodeRunRecord
+from evenbeam.runs.usage import UsageMeter
 
 ROWS = [
     {"question": "How long do refunds take?", "answer": "14 days"},

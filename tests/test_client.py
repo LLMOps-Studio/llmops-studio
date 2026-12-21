@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from llmops_studio.app import app
+from evenbeam.app import app
 
 client = TestClient(app)
 
@@ -8,7 +8,7 @@ client = TestClient(app)
 def test_health_check():
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "healthy", "service": "llmops-studio"}
+    assert response.json() == {"status": "healthy", "service": "evenbeam"}
 
 
 def test_old_engine_routes_are_gone():

@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from studio_client import StudioTestClient
 
-from llmops_studio.system import ModelList
+from evenbeam.system import ModelList
 
 WORKFLOW = {
     "name": "ask",

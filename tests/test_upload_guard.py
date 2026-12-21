@@ -9,9 +9,9 @@ import zlib
 import pytest
 from gate_setup import GateStudio
 
-from llmops_studio.assets.models import MediaType
-from llmops_studio.errors import UnsafeFileError
-from llmops_studio.uploads import ContentSniffer, PdfInspector, UploadGuard
+from evenbeam.assets.models import MediaType
+from evenbeam.errors import UnsafeFileError
+from evenbeam.uploads import ContentSniffer, PdfInspector, UploadGuard
 
 ASSETS = "/api/v1/assets"
 IMPORTS = "/api/v1/imports"

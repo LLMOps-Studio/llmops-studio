@@ -3,8 +3,8 @@ from datetime import UTC, datetime, timedelta
 from engine_fakes import FakeCatalog
 from studio_client import StudioTestClient
 
-from llmops_studio.runs import RunQueue
-from llmops_studio.runs.models import QueuedRunRow
+from evenbeam.runs import RunQueue
+from evenbeam.runs.models import QueuedRunRow
 
 SLOW = {
     "name": "slow",

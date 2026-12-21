@@ -1,7 +1,7 @@
 [project]
-name = "llmops-studio"
+name = "evenbeam"
 version = "0.1.0"
-description = "LLMOps Studio"
+description = "Evenbeam: open-source platform to build, evaluate and safely ship LLM agents. The control plane: projects, agent registry and release gates."
 requires-python = ">=3.11"
 authors = [
   { name = "Muhammet Ali Varlık", email = "iletisim.muhammetalivarlik@gmail.com" }
@@ -24,11 +24,11 @@ dependencies = [
   "redis>=5.0",
   "prometheus-client>=0.20",
   "python-multipart>=0.0.9",
-  "llmops-common",
+  "evenbeam-sdk",
 ]
 
 [project.scripts]
-llmops = "llmops_studio.cli.main:Cli.entry"
+evenbeam = "evenbeam.cli.main:Cli.entry"
 
 [project.optional-dependencies]
 dev = [

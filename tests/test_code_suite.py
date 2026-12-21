@@ -9,10 +9,10 @@ import httpx
 import pytest
 from studio_client import StudioTestClient
 
-from llmops_studio.client.labs import LabClient
-from llmops_studio.nodes import StudioCatalog
-from llmops_studio.nodes.payloads import Prediction, Predictions
-from llmops_studio.nodes.review import FindingsScorerConfig, FindingsScorerNode
+from evenbeam.client.labs import LabClient
+from evenbeam.nodes import StudioCatalog
+from evenbeam.nodes.payloads import Prediction, Predictions
+from evenbeam.nodes.review import FindingsScorerConfig, FindingsScorerNode
 
 ROOT = Path(__file__).resolve().parent.parent
 GOLDEN = [json.loads(line) for line in (ROOT / "datasets/suites/code.jsonl").open()]

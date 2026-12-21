@@ -3,7 +3,7 @@ from engine_fakes import FakeCatalog
 from fastapi.testclient import TestClient
 from studio_client import StudioTestClient
 
-from llmops_studio.auth import AccessPolicy, Principal, Role
+from evenbeam.auth import AccessPolicy, Principal, Role
 
 WORKFLOW = {
     "workflow": {"name": "w", "nodes": [{"id": "src", "type": "source"}]},

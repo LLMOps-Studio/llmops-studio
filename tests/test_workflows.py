@@ -8,8 +8,8 @@ from fastapi.testclient import TestClient
 from studio_client import StudioTestClient
 from test_runs_api import PIPELINE, RunPoller
 
-from llmops_studio.engine import NodeRunStatus, RunStatus, Workflow
-from llmops_studio.runs import NodeRunRecord, RunComparer, RunRecord
+from evenbeam.engine import NodeRunStatus, RunStatus, Workflow
+from evenbeam.runs import NodeRunRecord, RunComparer, RunRecord
 
 WORKFLOWS = "/api/v1/workflows"
 

@@ -14,8 +14,8 @@ permissions:
   contents: read
 
 env:
-  LLMOPS_COMMON_REPO: LLMOps-Studio/llmops-common
-  GATEWAY_REPO: LLMOps-Studio/llmops-gateway
+  EVENBEAM_SDK_REPO: evenbeam/evenbeam-sdk
+  GATEWAY_REPO: evenbeam/evenbeam-gateway
 
 jobs:
   lint-and-test:
@@ -26,14 +26,14 @@ jobs:
         python-version: ["3.11"]
 
     steps:
-      - name: Checkout llmops-studio
+      - name: Checkout evenbeam
         uses: actions/checkout@v4
 
-      - name: Checkout llmops-common (shared SDK)
+      - name: Checkout evenbeam-sdk (shared SDK)
         uses: actions/checkout@v4
         with:
-          repository: ${{ env.LLMOPS_COMMON_REPO }}
-          path: llmops-common-src
+          repository: ${{ env.EVENBEAM_SDK_REPO }}
+          path: evenbeam-sdk-src
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
@@ -42,10 +42,10 @@ jobs:
           cache: "pip"
           cache-dependency-path: pyproject.toml
 
-      - name: Install llmops-common (editable)
-        run: pip install -e ./llmops-common-src
+      - name: Install evenbeam-sdk (editable)
+        run: pip install -e ./evenbeam-sdk-src
 
-      - name: Install llmops-studio + dev dependencies
+      - name: Install evenbeam + dev dependencies
         run: pip install -e ".[dev]"
 
       - name: Lint (ruff)
@@ -63,14 +63,14 @@ jobs:
 
       # End to end: the release gate action against a real studio-core and
       # a gateway with the mock provider (no GPU, no network, no cost).
-      - name: Checkout llmops-gateway
+      - name: Checkout evenbeam-gateway
         uses: actions/checkout@v4
         with:
           repository: ${{ env.GATEWAY_REPO }}
-          path: llmops-gateway-src
+          path: evenbeam-gateway-src
 
-      - name: Install llmops-gateway
-        run: pip install -e ./llmops-gateway-src
+      - name: Install evenbeam-gateway
+        run: pip install -e ./evenbeam-gateway-src
 
       - name: Start mock gateway and studio-core
         run: scripts/e2e_stack.sh

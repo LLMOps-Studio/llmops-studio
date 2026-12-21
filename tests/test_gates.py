@@ -3,10 +3,10 @@ from pathlib import Path
 import pytest
 from gate_setup import AGENT, GateStudio
 
-from llmops_studio.agents import VersionSpec
-from llmops_studio.engine import WorkflowValidator
-from llmops_studio.gates import Suite, SuiteCompiler, SuiteStore
-from llmops_studio.nodes import StudioCatalog
+from evenbeam.agents import VersionSpec
+from evenbeam.engine import WorkflowValidator
+from evenbeam.gates import Suite, SuiteCompiler, SuiteStore
+from evenbeam.nodes import StudioCatalog
 
 
 @pytest.fixture
