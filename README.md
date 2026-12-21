@@ -13,7 +13,14 @@ This repository is the control plane: projects, teams, an agent registry with im
 
 > **Language note.** This README uses ASD-STE100 Simplified Technical English: short sentences, active voice, one meaning for each word.
 
-![Evenbeam Canvas](docs/workflow-studio.png "Evenbeam workflow canvas")
+![Workflow Studio: a release gate as a graph, after a run](docs/workflow-studio.png "Workflow Studio")
+
+| Fleet | Agent | Gate run |
+| --- | --- | --- |
+| [![Fleet: the agents of a project and their last gate](docs/screenshots/fleet.png)](docs/screenshots/fleet.png) | [![Agent: the release flow and the versions](docs/screenshots/agent.png)](docs/screenshots/agent.png) | [![Gate run: each check with its 95% interval](docs/screenshots/gate-run.png)](docs/screenshots/gate-run.png) |
+| The agents of a project, their stage and their last gate. | The release flow of one agent and its immutable versions. | Each check with its 95% interval and the threshold. |
+
+Try the UI with sample data in the [demo of evenbeam-ui](https://github.com/evenbeam/evenbeam-ui#demo-on-github-pages).
 
 ## Contents
 
