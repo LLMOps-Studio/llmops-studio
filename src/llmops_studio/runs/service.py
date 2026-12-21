@@ -20,6 +20,7 @@ from llmops_studio.workflows import WorkflowStore
 from .compare import RunComparer
 from .launcher import RunLauncher
 from .models import (
+    QueuedRun,
     RunAccepted,
     RunComparison,
     RunRecord,
@@ -27,9 +28,10 @@ from .models import (
     RunSummary,
     VersionSpecDraft,
 )
+from .queue import RunQueue
 from .spec_draft import VersionSpecDrafter
 from .store import RunStore
-from .usage import ProviderGuard, UsageMeter, UsagePricing
+from .usage import ProviderGuard, QuotaGuard, UsageMeter, UsagePricing
 
 
 class RunService:
@@ -49,11 +51,14 @@ class RunService:
         launcher: RunLauncher,
         labs: LabDirectory | None = None,
         policy: AccessPolicy | None = None,
+        queue: RunQueue | None = None,
     ) -> None:
         self._catalog = catalog
         self._store = store
         self._scope = ProjectScope(policy or AccessPolicy.load())
         self._launcher = launcher
+        # No limits: every run starts at once (tests, dev).
+        self.queue = queue or RunQueue(store, launcher)
         self._validator = WorkflowValidator(catalog)
         # None: no check that the labs of a workflow run (tests, dev).
         self.labs = labs
@@ -61,6 +66,8 @@ class RunService:
         self.pricing: UsagePricing | None = None
         # None: every project may use every provider (tests, dev).
         self.access: ProviderGuard | None = None
+        # None: no daily limits (tests, dev).
+        self.quota: QuotaGuard | None = None
 
     def validate(self, workflow: Workflow) -> list[ValidationIssue]:
         return self._validator.validate(workflow)
@@ -115,8 +122,9 @@ class RunService:
                 detail={"workflow": request.workflow.name},
                 project_id=project_id,
             )
-        self.launch(run_id)
-        return RunAccepted(run_id=run_id, status=RunStatus.RUNNING)
+        started = await self.launch(run_id)
+        status = RunStatus.RUNNING if run_id in started else RunStatus.QUEUED
+        return RunAccepted(run_id=run_id, status=status)
 
     async def prepare(
         self,
@@ -135,6 +143,8 @@ class RunService:
             )
         await self._check_labs(request.workflow)
         await self._check_files(request.workflow, project_id)
+        if self.quota is not None:
+            await self.quota.check(principal, project_id)
         if self.access is not None:
             await self.access.check(
                 principal or Principal.system(),
@@ -205,8 +215,32 @@ class RunService:
         if missing:
             raise InvalidInputError(LabDirectory.not_installed_message(missing))
 
-    def launch(self, run_id: str) -> None:
-        self._launcher.launch(run_id)
+    async def launch(self, run_id: str) -> list[str]:
+        """Give the recorded run to the queue; it starts when a place is
+        free. Returns the runs that started now."""
+        return await self.queue.dispatch()
+
+    async def queued(
+        self, principal: Principal, project: str | None
+    ) -> list[QueuedRun]:
+        """The queued runs of the projects that the user reads, each with
+        its place in the whole queue."""
+        ids = set(await self.project_ids(principal, project))
+        order = RunQueue.order(
+            await self._store.queue(), await self._store.running_per_project()
+        )
+        slugs = await self._store.project_slugs({run.project_id for run in order})
+        return [
+            QueuedRun(
+                run_id=run.run_id,
+                project=slugs[run.project_id],
+                workflow=run.workflow,
+                position=position,
+                created_at=run.created_at,
+            )
+            for position, run in enumerate(order, start=1)
+            if run.project_id in ids
+        ]
 
     async def get(self, run_id: str) -> RunRecord:
         """The run, with the tokens of its model calls and their cost."""

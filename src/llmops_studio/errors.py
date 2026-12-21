@@ -92,3 +92,10 @@ class TooManyAttemptsError(StudioError):
             f"too many sign-in attempts; try again in {retry_after_s} s",
             headers={"Retry-After": str(retry_after_s)},
         )
+
+
+class QuotaExceededError(StudioError):
+    """A project used its daily model requests or tokens."""
+
+    status = 429
+    code = "quota_exceeded"

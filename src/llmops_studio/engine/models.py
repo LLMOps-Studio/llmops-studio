@@ -141,6 +141,8 @@ class NodeRunResult(BaseModel):
 
 
 class RunStatus(str, Enum):
+    # Recorded; waits for a free place under the run limits.
+    QUEUED = "queued"
     RUNNING = "running"
     SUCCEEDED = "succeeded"
     FAILED = "failed"

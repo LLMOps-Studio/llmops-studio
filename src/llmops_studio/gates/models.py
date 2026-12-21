@@ -3,6 +3,7 @@
 import hashlib
 import json
 from datetime import datetime
+from enum import Enum
 from typing import Any, ClassVar
 
 from llmops_common.eval.scorer_models import ScorerConfig
@@ -209,6 +210,22 @@ class ResolvedInputs(BaseModel):
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+class GateTrigger(str, Enum):
+    """Who started a gate."""
+
+    MANUAL = "manual"
+    CI = "ci"
+    NIGHTLY = "nightly"
+
+
+class InputChange(BaseModel):
+    """One input of a gate that differs from the last gate of the version."""
+
+    field: str
+    before: str | None
+    after: str | None
+
+
 class GateRunRecord(BaseModel):
     id: int
     version: str
@@ -227,6 +244,10 @@ class GateRunRecord(BaseModel):
     summary: GateSummary | None = None
     # Tokens and cost of the model calls of the gate run (one gate only).
     usage: RunUsage | None = None
+    trigger: GateTrigger = GateTrigger.MANUAL
+    # Inputs that differ from the last gate of the same version and suite;
+    # None: there was no earlier gate.
+    changes: list[InputChange] | None = None
 
 
 class GateSettings(BaseModel):
@@ -237,6 +258,9 @@ class GateSettings(BaseModel):
     suite: str = ""
     # An uploaded dataset version instead of the suite's own file.
     dataset_version_id: int | None = None
+    # Or a dataset by name: each gate reads its official version, else its
+    # latest, so a new official golden set reaches the nightly gate.
+    dataset: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9._-]{0,99}$")
     # Rate check -> min_ci_lower, at least the suite's value.
     rates: dict[str, float] = Field(default_factory=dict)
     # At most the suite's value.

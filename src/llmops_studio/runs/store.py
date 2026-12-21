@@ -24,7 +24,7 @@ from llmops_studio.engine import (
 )
 from llmops_studio.errors import RunNotFoundError
 
-from .models import NodeRunRecord, RunRecord, RunSummary
+from .models import NodeRunRecord, QueuedRunRow, RunRecord, RunSummary
 
 
 class RunStore:
@@ -55,7 +55,7 @@ class RunStore:
                     workflow_name=workflow.name,
                     workflow=workflow.model_dump(mode="json"),
                     params=params,
-                    status=RunStatus.RUNNING.value,
+                    status=RunStatus.QUEUED.value,
                     created_at=datetime.now(UTC),
                     workflow_version_id=workflow_version_id,
                     project_id=project_id,
@@ -156,12 +156,63 @@ class RunStore:
                         ),
                         and_(
                             RunRow.heartbeat_at.is_(None),
-                            RunRow.created_at < now - waiting_for,
+                            func.coalesce(RunRow.launched_at, RunRow.created_at)
+                            < now - waiting_for,
                         ),
                     ),
                 )
             )
             return list(rows)
+
+    async def queue(self) -> list[QueuedRunRow]:
+        """The queued runs, oldest first."""
+        async with self._database.session() as session:
+            rows = await session.execute(
+                select(
+                    RunRow.id,
+                    RunRow.project_id,
+                    RunRow.workflow_name,
+                    RunRow.created_at,
+                )
+                .where(RunRow.status == RunStatus.QUEUED.value)
+                .order_by(RunRow.created_at, RunRow.id)
+            )
+            return [
+                QueuedRunRow(
+                    run_id=run_id,
+                    project_id=project_id,
+                    workflow=workflow,
+                    created_at=created_at,
+                )
+                for run_id, project_id, workflow, created_at in rows.tuples()
+            ]
+
+    async def running_per_project(self) -> dict[int, int]:
+        """The number of running runs of each project."""
+        async with self._database.session() as session:
+            rows = await session.execute(
+                select(RunRow.project_id, func.count())
+                .where(RunRow.status == RunStatus.RUNNING.value)
+                .group_by(RunRow.project_id)
+            )
+            return dict(rows.tuples().all())
+
+    async def project_slugs(self, ids: set[int]) -> dict[int, str]:
+        async with self._database.session() as session:
+            rows = await session.execute(
+                select(ProjectRow.id, ProjectRow.slug).where(ProjectRow.id.in_(ids))
+            )
+            return dict(rows.tuples().all())
+
+    async def claim(self, run_id: str) -> bool:
+        """Move a queued run to running. False: another process took it."""
+        async with self._database.session() as session, session.begin():
+            result = await session.execute(
+                update(RunRow)
+                .where(RunRow.id == run_id, RunRow.status == RunStatus.QUEUED.value)
+                .values(status=RunStatus.RUNNING.value, launched_at=datetime.now(UTC))
+            )
+            return result.rowcount == 1
 
     async def unfinished(self) -> list[str]:
         async with self._database.session() as session:
@@ -171,16 +222,23 @@ class RunStore:
             return list(rows)
 
     async def counts(self) -> tuple[int, int]:
-        """Running runs as (waiting, started): a run that no executor has
-        started yet has no heartbeat."""
+        """Runs as (waiting, started): a queued run, and a running run that
+        no executor has started yet (no heartbeat), wait."""
         async with self._database.session() as session:
             rows = await session.execute(
-                select(RunRow.heartbeat_at.is_(None), func.count())
-                .where(RunRow.status == RunStatus.RUNNING.value)
-                .group_by(RunRow.heartbeat_at.is_(None))
+                select(RunRow.status, RunRow.heartbeat_at.is_(None), func.count())
+                .where(
+                    RunRow.status.in_([RunStatus.QUEUED.value, RunStatus.RUNNING.value])
+                )
+                .group_by(RunRow.status, RunRow.heartbeat_at.is_(None))
             )
-            counts = {waiting: count for waiting, count in rows}
-        return counts.get(True, 0), counts.get(False, 0)
+            waiting = started = 0
+            for status, no_heartbeat, count in rows.tuples():
+                if status == RunStatus.QUEUED.value or no_heartbeat:
+                    waiting += count
+                else:
+                    started += count
+        return waiting, started
 
     async def get(self, run_id: str) -> RunRecord:
         async with self._database.session() as session:

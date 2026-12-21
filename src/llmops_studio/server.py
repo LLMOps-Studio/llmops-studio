@@ -39,6 +39,8 @@ from llmops_studio.routes import (
     ProjectRoutes,
     PromptRoutes,
     ProviderRoutes,
+    QuotaRoutes,
+    RevalidationRoutes,
     RunRoutes,
     SystemRoutes,
     WorkflowRoutes,
@@ -85,6 +87,7 @@ class StudioApp(StudioServices):
             allow_credentials=True,
             allow_methods=["*"],
             allow_headers=["*"],
+            expose_headers=["X-Total-Count"],
         )
         app.add_exception_handler(StudioError, self._studio_error)
 
@@ -99,6 +102,8 @@ class StudioApp(StudioServices):
             ),
             AgentDatasetRoutes(self.agent_datasets, self.registry, self.authenticator),
             FleetRoutes(self.fleet, self.authenticator),
+            RevalidationRoutes(self.revalidation, self.authenticator),
+            QuotaRoutes(self.quotas, self.authenticator),
             CatalogRoutes(self.datasets, self.observability, self.authenticator),
             AssetRoutes(self.assets, self.authenticator),
             ImportRoutes(self.imports, self.authenticator),
@@ -150,6 +155,8 @@ class StudioApp(StudioServices):
             closed = await self.runner.recover("studio-core stopped during the run")
             if closed:
                 logger.warning("closed %d run(s) left by the last process", closed)
+            # Queued runs of the last process start now.
+            await self.queue.dispatch()
         try:
             yield
         finally:

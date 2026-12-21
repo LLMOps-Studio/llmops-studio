@@ -18,6 +18,7 @@ from .models import (
     OfficialMark,
     RowsVersion,
 )
+from .refs import AssetRefs
 from .storage import UploadStorage
 
 __all__ = [
@@ -26,6 +27,7 @@ __all__ = [
     "AssetDetail",
     "AssetKind",
     "AssetRecord",
+    "AssetRefs",
     "AssetRows",
     "AssetVersionCreated",
     "AssetVersionRecord",

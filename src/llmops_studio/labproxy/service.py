@@ -11,7 +11,7 @@ from llmops_studio.errors import ForbiddenError, NotFoundError
 from llmops_studio.projects import ProjectScope
 from llmops_studio.runs import RunService
 from llmops_studio.runs.store import RunStore
-from llmops_studio.runs.usage import ProviderGuard
+from llmops_studio.runs.usage import ProviderGuard, QuotaGuard
 
 from .models import LabReply
 
@@ -34,12 +34,14 @@ class LabProxyService:
         urls: dict[str, str],
         store: RunStore,
         guard: ProviderGuard | None = None,
+        quota: QuotaGuard | None = None,
     ) -> None:
         self._database = database
         self._scope = ProjectScope(policy)
         self._urls = {lab: url.rstrip("/") for lab, url in urls.items()}
         self._store = store
         self.guard = guard
+        self.quota = quota
         self._client = httpx.AsyncClient(timeout=self.TIMEOUT_S)
 
     async def forward(
@@ -69,6 +71,10 @@ class LabProxyService:
         payload = self._json(headers, body)
         if payload is not None:
             await self._check(principal, project_id, payload)
+        if self.quota is not None and not safe:
+            # A lab call that does work counts as one model request.
+            await self.quota.check(principal, project_id)
+            await self.quota.add(project_id, 1)
         url = f"{base}/{path.lstrip('/')}" + (f"?{query}" if query else "")
         sent = {
             name: value

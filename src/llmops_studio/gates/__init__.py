@@ -1,5 +1,6 @@
 """Release gates: suites as code, gate runs and their verdicts."""
 
+from .changes import InputChanges
 from .models import (
     GateComparison,
     GateRequest,
@@ -7,6 +8,8 @@ from .models import (
     GateSettings,
     GateSettingsView,
     GateSummary,
+    GateTrigger,
+    InputChange,
     ResolvedInputs,
     ResolvedModel,
     SpecDiff,
@@ -27,6 +30,9 @@ __all__ = [
     "GateSettingsService",
     "GateSettingsView",
     "GateSummary",
+    "GateTrigger",
+    "InputChange",
+    "InputChanges",
     "InputResolver",
     "ResolvedInputs",
     "ResolvedModel",

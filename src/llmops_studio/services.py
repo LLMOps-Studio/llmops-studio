@@ -32,12 +32,15 @@ from llmops_studio.observability import ObservabilityService
 from llmops_studio.projects import ProjectService
 from llmops_studio.prompts import PromptStore
 from llmops_studio.providers import GatewayAdminClient, ProviderService
+from llmops_studio.quotas import QuotaService
+from llmops_studio.revalidation import RevalidationService
 from llmops_studio.runs import (
     CeleryLauncher,
     InlineLauncher,
     InMemoryEventBroker,
     RunEventBroker,
     RunLauncher,
+    RunQueue,
     RunRunner,
     RunService,
     RunStore,
@@ -75,8 +78,15 @@ class StudioServices:
         self.broker = self._broker()
         self.runner = RunRunner(self.catalog, self.store, self.broker)
         self.labs = LabDirectory.from_env()
+        launcher = self._launcher()
+        self.queue = RunQueue(
+            self.store,
+            launcher,
+            self.config.max_running,
+            self.config.max_running_per_project,
+        )
         self.runs = RunService(
-            self.catalog, self.store, self._launcher(), self.labs, self.policy
+            self.catalog, self.store, launcher, self.labs, self.policy, self.queue
         )
         self.suites = SuiteStore(self.config.suites_dir, self.config.datasets_dir)
         self.gate_settings = GateSettingsService(
@@ -91,6 +101,12 @@ class StudioServices:
             self.gate_settings,
             InputResolver(self.chat_client, self.suites),
         )
+        # After the gates: a run's verdict and its use are written before
+        # the next run starts.
+        self.quotas = QuotaService(self.database, self.policy, self.store)
+        self.runs.quota = self.quotas
+        self.runner.add_finisher(self.quotas)
+        self.runner.add_finisher(self.queue)
         self.datasets = DatasetCatalog(self.suites, self.config.datasets_dir)
         self.prompts = PromptCatalog(self.database, self.policy)
         self.prompt_store = PromptStore(self.database, self.policy)
@@ -107,6 +123,9 @@ class StudioServices:
         )
         self.observability = ObservabilityService(self.chat_client, self.store)
         self.fleet = FleetService(self.database, self.policy, self.gates)
+        self.revalidation = RevalidationService(
+            self.database, self.policy, self.gates, self.config.nightly_max_age_days
+        )
         self.gateway_admin = GatewayAdminClient.from_env()
         self.providers = ProviderService(
             self.database, self.policy, self.gateway_admin, self.chat_client
@@ -119,6 +138,7 @@ class StudioServices:
             self.lab_client.urls,
             self.store,
             self.providers,
+            self.quotas,
         )
         self.system = SystemStatusService(
             self.config.executor, self.chat_client, self.store, self.labs

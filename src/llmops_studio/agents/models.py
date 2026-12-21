@@ -100,8 +100,11 @@ class VersionSpec(BaseModel):
     rag: RagSpec | None = None
     corpus_ref: str | None = Field(
         default=None,
-        pattern=r"^[0-9a-f]{64}$",
-        description="sha256 of the corpus version",
+        pattern=r"^([0-9a-f]{64}|[a-z0-9][a-z0-9._-]{0,99})$",
+        description=(
+            "sha256 of one corpus version, or the name of a corpus: the gate"
+            " then reads its official version, else its latest"
+        ),
     )
     judge: str | None = Field(
         default=None, min_length=1, description="Gateway model name of the judge"

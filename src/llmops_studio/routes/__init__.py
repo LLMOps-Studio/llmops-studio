@@ -13,6 +13,8 @@ from .notes import NoteRoutes
 from .projects import ProjectRoutes
 from .prompts import PromptRoutes
 from .providers import ProviderRoutes
+from .quotas import QuotaRoutes
+from .revalidation import RevalidationRoutes
 from .runs import RunRoutes
 from .system import SystemRoutes
 from .workflows import WorkflowRoutes
@@ -33,6 +35,8 @@ __all__ = [
     "ProjectRoutes",
     "PromptRoutes",
     "ProviderRoutes",
+    "QuotaRoutes",
+    "RevalidationRoutes",
     "RunRoutes",
     "SystemRoutes",
     "WorkflowRoutes",

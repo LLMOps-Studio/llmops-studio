@@ -3,6 +3,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from llmops_studio.agents import RegistryService
+from llmops_studio.assets.refs import AssetRefs
 from llmops_studio.audit import AuditLog
 from llmops_studio.auth import AccessPolicy, Principal
 from llmops_studio.db import Database
@@ -51,8 +52,11 @@ class GateSettingsService:
             agent = await RegistryService.find_agent(session, row, agent_slug)
             suite = self._suites.load(settings.suite or agent.type)
             self.check_stricter(suite, settings)
-            if settings.dataset_version_id is not None:
-                await self._dataset(session, suite, settings.dataset_version_id, agent)
+            if settings.dataset_version_id is not None and settings.dataset:
+                raise InvalidInputError(
+                    "give a dataset version or a dataset name, not both"
+                )
+            await self._chosen(session, suite, settings, agent)
             agent.gate_settings = settings.model_dump(mode="json")
             AuditLog.add(
                 session,
@@ -75,13 +79,32 @@ class GateSettingsService:
         if not agent.gate_settings:
             return suite
         settings = GateSettings.model_validate(agent.gate_settings)
-        sha256 = None
-        if settings.dataset_version_id is not None:
-            version, _ = await self._dataset(
-                session, suite, settings.dataset_version_id, agent
-            )
-            sha256 = version.sha256
+        chosen = await self._chosen(session, suite, settings, agent)
+        sha256 = chosen[0].sha256 if chosen else None
         return self._suites.resolve(suite, settings, sha256)
+
+    async def _chosen(
+        self,
+        session: AsyncSession,
+        suite: Suite,
+        settings: GateSettings,
+        agent: AgentRow,
+    ) -> tuple[AssetVersionRow, AssetRow] | None:
+        """The dataset version of the settings: a fixed one, or the current
+        version of a named dataset; None: the suite's own file."""
+        version_id = settings.dataset_version_id
+        if settings.dataset:
+            current = await AssetRefs.current(
+                session, agent.project_id, "dataset", settings.dataset
+            )
+            if current is None:
+                raise InvalidInputError(
+                    f"the project has no dataset '{settings.dataset}'"
+                )
+            version_id = current.id
+        if version_id is None:
+            return None
+        return await self._dataset(session, suite, version_id, agent)
 
     @staticmethod
     def check_stricter(suite: Suite, settings: GateSettings) -> None:
@@ -146,11 +169,12 @@ class GateSettingsService:
         suite = self._suites.load(self.suite_name(agent))
         settings = GateSettings.model_validate(agent.gate_settings or {})
         dataset = suite.dataset.path
-        if settings.dataset_version_id is not None:
-            version, asset = await self._dataset(
-                session, suite, settings.dataset_version_id, agent
-            )
+        chosen = await self._chosen(session, suite, settings, agent)
+        if chosen is not None:
+            version, asset = chosen
             dataset = f"{asset.name}@{version.number}"
+            if settings.dataset:
+                dataset += " (the official version, else the latest)"
         latency = suite.checks.latency
         return GateSettingsView(
             suite=suite.ref,

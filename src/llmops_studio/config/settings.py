@@ -28,6 +28,13 @@ class StudioConfig(BaseModel):
     valkey_url: str = "redis://localhost:6379/0"
     # Hour (UTC) of the nightly gate runs of production versions.
     nightly_hour_utc: int = 2
+    # The nightly check runs a gate again when its last gate is this old,
+    # also with the same inputs: a remote model can change without notice.
+    nightly_max_age_days: int = 7
+    # Runs that execute at the same time, on all workers, and of one
+    # project. More runs wait in the queue. 0: no limit.
+    max_running: int = 4
+    max_running_per_project: int = 2
 
     @classmethod
     def from_env(cls) -> "StudioConfig":
@@ -50,6 +57,12 @@ class StudioConfig(BaseModel):
         config.valkey_url = os.getenv("VALKEY_URL", config.valkey_url)
         if hour := os.getenv("STUDIO_NIGHTLY_HOUR_UTC"):
             config.nightly_hour_utc = int(hour)
+        if days := os.getenv("STUDIO_NIGHTLY_MAX_AGE_DAYS"):
+            config.nightly_max_age_days = int(days)
+        if running := os.getenv("STUDIO_MAX_RUNNING"):
+            config.max_running = int(running)
+        if per_project := os.getenv("STUDIO_MAX_RUNNING_PER_PROJECT"):
+            config.max_running_per_project = int(per_project)
         if origins := os.getenv("CORS_ALLOWED_ORIGINS"):
             config.cors_origins = [
                 origin.strip() for origin in origins.split(",") if origin.strip()

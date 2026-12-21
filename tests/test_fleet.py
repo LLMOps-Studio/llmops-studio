@@ -1,7 +1,13 @@
+import shutil
+from typing import ClassVar
+
 import pytest
 from fastapi.testclient import TestClient
 from gate_setup import AGENT, PASSWORD, GateStudio
 from studio_client import StudioTestClient
+
+from llmops_studio.demo.fleet import FleetSeeder
+from llmops_studio.demo.models import DemoData, DemoTeam
 
 
 @pytest.fixture
@@ -105,3 +111,44 @@ class TestRecentGatesAndSuites:
         gate = gates.gate(gates.version("good"))
         assert gate["suite_hash"] == detail["suite_hash"]
         assert gates.admin.get("/api/v1/suites/missing").status_code == 404
+
+
+class TicketFleetSeeder(FleetSeeder):
+    """The demo fleet on the test suite: extraction agents only."""
+
+    TYPES: ClassVar[tuple[str, ...]] = ("extraction",)
+    PROMPT: ClassVar[dict[str, str]] = {"extraction": "Ticket: {text}"}
+
+
+class TestFleetPages:
+    def seed(self, gates, folder, size: int) -> list[str]:
+        shutil.copy(
+            folder / "suites" / "tickets.yaml", folder / "suites" / "extraction.yaml"
+        )
+        data = DemoData(
+            team=DemoTeam(slug="support", name="Support"), users=[], agents=[]
+        )
+        log = TicketFleetSeeder(gates.admin, data, size, "good").seed()
+        gates.admin.portal.call(gates.studio.runs.wait_idle)
+        return log
+
+    def test_the_demo_fleet_gets_one_gate_per_agent(self, tmp_path):
+        with GateStudio.open(tmp_path) as gates:
+            first = self.seed(gates, tmp_path, 3)
+            second = self.seed(gates, tmp_path, 3)
+            fleet = gates.admin.get("/api/v1/fleet", params={"verdict": "PASS"})
+        assert first[0].startswith("support/fleet-001@v1: created, gate #")
+        assert all(line.endswith("exists") for line in second)
+        assert fleet.headers["X-Total-Count"] == "3"
+
+    def test_filters_and_pages(self, tmp_path):
+        with GateStudio.open(tmp_path) as gates:
+            self.seed(gates, tmp_path, 3)
+            gates.version("bad")
+            page = gates.admin.get("/api/v1/fleet", params={"offset": 1, "limit": 2})
+            no_gate = gates.admin.get("/api/v1/fleet", params={"verdict": "none"})
+            chat = gates.admin.get("/api/v1/fleet", params={"agent_type": "chat"})
+        assert page.headers["X-Total-Count"] == "4"
+        assert [e["agent"] for e in page.json()] == ["fleet-002", "fleet-003"]
+        assert [e["ref"] for e in no_gate.json()] == ["support/triage@v1"]
+        assert chat.json() == []

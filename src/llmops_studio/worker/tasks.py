@@ -39,19 +39,28 @@ class WorkerJobs:
             await services.close()
         return status.value
 
-    async def nightly_gates(self) -> list[int]:
+    async def nightly_gates(self) -> int:
         services = StudioServices(self._config)
         try:
-            started = await services.gates.nightly()
+            report = await services.revalidation.night()
         finally:
             await services.close()
-        logger.info("nightly: %d gate run(s) queued", len(started))
-        return [gate.id for gate in started]
+        logger.info(
+            "nightly check %d: %d ran, %d skipped, %d errors",
+            report.id,
+            report.ran,
+            report.skipped,
+            report.errors,
+        )
+        return report.id
 
     async def reap_runs(self) -> int:
         services = StudioServices(self._config)
         try:
             closed = await services.runner.reap(self.SILENT_FOR, self.WAITING_FOR)
+            # A lost dispatch (a worker that stopped after a run) is made
+            # up here: queued runs that fit the limits start.
+            await services.queue.dispatch()
         finally:
             await services.close()
         if closed:
@@ -69,7 +78,7 @@ class RunWorkflowTask(Task):
 class NightlyGatesTask(Task):
     name = StudioCelery.NIGHTLY_TASK
 
-    def run(self) -> list[int]:
+    def run(self) -> int:
         return asyncio.run(WorkerJobs(StudioConfig.from_env()).nightly_gates())
 
 
