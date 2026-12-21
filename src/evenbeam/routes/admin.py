@@ -53,6 +53,9 @@ class AdminRoutes:
         request: Request,
         limit: int = Query(default=100, ge=1, le=1000),
         action: str | None = None,
+        before: int | None = Query(default=None, ge=1),
     ) -> list[AuditEntry]:
+        """Newest first. ``before``: only entries older than this id, for
+        the next page."""
         self._policy.require(await self._auth.principal(request), "audit.read")
-        return await self._audit.list(limit, action)
+        return await self._audit.list(limit, action, before=before)
