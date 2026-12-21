@@ -23,6 +23,7 @@
 - [GitHub Action](#github-action)
 - [Run execution](#run-execution)
 - [Nightly check, run queue and quotas](#nightly-check-run-queue-and-quotas)
+- [Upload checks](#upload-checks)
 - [API](#api)
 - [Configuration](#configuration)
 - [Lab nodes](#lab-nodes)
@@ -313,6 +314,23 @@ If a stopped worker sends its result after the reaper closed the run, the studio
 
 **Project quotas.** An admin sets the daily limits of a project with `PUT /admin/projects/{slug}/quota` (`requests_per_day`, `tokens_per_day`; `null` is no limit). A run adds its model calls and tokens when it ends; a lab call adds one request. When a limit is used, a new run, gate or lab call gets HTTP 429 (`quota_exceeded`), and the audit log gets `quota.exceeded`. The counts reset at 00:00 UTC.
 
+## Upload checks
+
+studio-core stores three kinds of uploads: datasets (JSONL), corpora (PDF or text) and trace files (JSON or JSONL). Before it stores a file, it does these light checks (`llmops_studio.uploads`):
+
+| Check | Rule |
+|---|---|
+| Size | At most 10 MB. The API stops to read the upload when it passes the limit. |
+| Kind from the content | The first bytes give the kind, not the file name. Archives (ZIP, tar, gzip, bzip2, xz, 7z, RAR, zstd), programs (Linux, Windows, macOS, Java) and Python pickles are refused. A text file with NUL bytes is refused. |
+| PDF active content | A PDF with `/JavaScript`, `/JS`, `/OpenAction`, `/AA`, `/Launch` or an embedded file is refused. The check also reads names that hide letters as `#xx` and the compressed streams of the PDF. |
+| PDF compressed data | At most 10,000 streams, at most 64 MB of inflated data, and a stream that inflates past 10 MB must not grow more than 100 times. |
+
+A refused upload gets HTTP 422 with the code `unsafe_file`, and the audit log gets `upload.rejected` with the user, the project, the file name, its sha256 and the reason. The file is not stored.
+
+These checks do not open the file with a parser and do not scan for malware. A quarantine and a scanner without network access are planned after v1.0.0.
+
+**Prompt injection.** A dataset row, a corpus page or a trace can contain text that tells the model to do something else ("ignore the rules above"). The upload checks do not find such text. The model reads it as data in a run, in a gate and in a lab call. Use only corpora and golden sets from sources that you trust, and read the rows of a new dataset version before a gate uses it.
+
 ## API
 
 All paths start with `/api/v1`. `{agent}` is `/agents/{agent}?project=<project>` and `{version}` is `{agent}/versions/{n}`. The old address `/teams/{team}/agents/{agent}` also works: it goes to the team's project.
@@ -441,6 +459,7 @@ The tests use SQLite in memory or in `/dev/shm`, `fakeredis` for Valkey, fake la
 
 - An SSE client that connects late does not get the earlier events of a run. The first event is a snapshot of the run, thus the client has the current state.
 - A lab node calls its lab one time, with no retry.
+- The upload checks are light: no parser, no malware scan, and no prompt injection check (see [Upload checks](#upload-checks)).
 - The lab ports (8002 to 8006) stay open for development. A direct call to a lab does not go through the role and provider checks. Close these ports in production.
 
 ## License

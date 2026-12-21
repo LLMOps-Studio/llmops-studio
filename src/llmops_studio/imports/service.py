@@ -29,8 +29,15 @@ from llmops_studio.db.tables import (
     TraceImportRow,
     UserRow,
 )
-from llmops_studio.errors import ConflictError, InvalidInputError, NotFoundError
+from llmops_studio.errors import (
+    ConflictError,
+    InvalidInputError,
+    NotFoundError,
+    UnsafeFileError,
+)
 from llmops_studio.projects import ProjectScope
+from llmops_studio.uploads.audit import RejectedUploads
+from llmops_studio.uploads.guard import UploadGuard
 
 from .mapping import RecordPaths, TraceMapper
 from .models import (
@@ -63,11 +70,13 @@ class TraceImportService:
         policy: AccessPolicy,
         assets: AssetService,
         storage: UploadStorage,
+        guard: UploadGuard | None = None,
     ) -> None:
         self._database = database
         self._scope = ProjectScope(policy)
         self._assets = assets
         self._storage = storage
+        self._guard = guard or UploadGuard()
 
     # ------------------------------------------------------------------ imports
 
@@ -80,6 +89,15 @@ class TraceImportService:
         content: bytes,
     ) -> ImportDetail:
         """Read the file and keep it; candidates come with the mapping."""
+        try:
+            self._guard.check(content, self.media_type(trace_format))
+        except UnsafeFileError as error:
+            async with self._database.session() as session, session.begin():
+                row = await self._scope.require(session, principal, project, self.WRITE)
+                RejectedUploads.record(
+                    session, principal, row.id, "import", filename, content, error
+                )
+            raise
         report = TraceReaders.read(trace_format, content)
         if not report.records:
             raise InvalidInputError(

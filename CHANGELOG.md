@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased (Stage 5: v1.0.0)
+
+### Added
+- Upload checks (`llmops_studio.uploads`): the kind of a file from its first bytes (archives, programs and pickles are refused), NUL bytes in text, PDF active content (`/JavaScript`, `/JS`, `/OpenAction`, `/AA`, `/Launch`, embedded files) and limits on the compressed streams of a PDF. A refused upload gets HTTP 422 `unsafe_file` and the audit entry `upload.rejected`.
+- README: the upload checks and a note about prompt injection.
+
+### Fixed
+- A trace import stops to read the upload when it passes 10 MB. Before, it read the whole file first.
+
 ## 0.4.0 (Stage 4: fleet, run queue and project quotas)
 
 ### Added

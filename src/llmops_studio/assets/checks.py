@@ -4,6 +4,8 @@ import json
 from typing import Any, ClassVar
 
 from llmops_studio.errors import InvalidInputError
+from llmops_studio.uploads.guard import UploadGuard
+from llmops_studio.uploads.reader import UploadReader
 
 from .models import AssetKind, CheckedFile, MediaType
 
@@ -12,16 +14,21 @@ class UploadRules:
     """Size, encoding and shape of datasets and corpora.
 
     A failed rule raises InvalidInputError with the line number, so the
-    user can find the bad row in an editor.
+    user can find the bad row in an editor. Content that is not the named
+    kind of file (an archive, a program, a pickle, a PDF with active
+    content) raises UnsafeFileError (UploadGuard).
     """
 
-    MAX_BYTES: ClassVar[int] = 10 * 1024 * 1024
+    MAX_BYTES: ClassVar[int] = UploadReader.MAX_BYTES
     MAX_ROWS: ClassVar[int] = 20_000
     PDF_MAGIC: ClassVar[bytes] = b"%PDF-"
     SUFFIXES: ClassVar[dict[AssetKind, dict[str, MediaType]]] = {
         AssetKind.DATASET: {".jsonl": MediaType.JSONL},
         AssetKind.CORPUS: {".pdf": MediaType.PDF, ".txt": MediaType.TXT},
     }
+
+    def __init__(self, guard: UploadGuard | None = None) -> None:
+        self._guard = guard or UploadGuard()
 
     def check(
         self,
@@ -37,10 +44,11 @@ class UploadRules:
             raise InvalidInputError(
                 f"the file has {len(content)} bytes; the limit is {self.MAX_BYTES}"
             )
-        if media_type is MediaType.JSONL:
-            return self.check_rows(self.parse_jsonl(content), required, content)
         if media_type is MediaType.PDF and not content.startswith(self.PDF_MAGIC):
             raise InvalidInputError("the file is not a PDF document")
+        self._guard.check(content, media_type)
+        if media_type is MediaType.JSONL:
+            return self.check_rows(self.parse_jsonl(content), required, content)
         if media_type is MediaType.TXT:
             self.decode(content)
         return CheckedFile(media_type=media_type, content=content, rows=None, fields=[])

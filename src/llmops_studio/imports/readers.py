@@ -11,6 +11,7 @@ from abc import ABC, abstractmethod
 from typing import Any, ClassVar
 
 from llmops_studio.errors import InvalidInputError
+from llmops_studio.uploads.reader import UploadReader
 
 from .models import (
     SkippedRecord,
@@ -28,7 +29,7 @@ class TraceFile:
     (one object per line). Limits are the limits of a dataset upload.
     """
 
-    MAX_BYTES: ClassVar[int] = 10 * 1024 * 1024
+    MAX_BYTES: ClassVar[int] = UploadReader.MAX_BYTES
     MAX_RECORDS: ClassVar[int] = 20_000
 
     @classmethod
