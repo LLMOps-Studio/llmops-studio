@@ -16,6 +16,7 @@ This folder has the logo, the icon, the favicon and the colors of Evenbeam.
 | `evenbeam-icon-dark-{512,256,64}.png` | PNG icons, white body. |
 | `evenbeam-favicon.svg` | Favicon, 16 × 16. The body is white when the browser uses a dark color scheme. |
 | `favicon.ico` | Favicon, 16, 32 and 48 pixels. At 16 and 32 pixels use the favicon files: the full icon is not sharp at these sizes. |
+| `evenbeam-avatar-512.png` | Square avatar, 512 × 512: white icon on the dark background. Use it as the GitHub organization picture. |
 | `social-preview.png` | GitHub social preview, 1280 × 640. |
 | `tokens.json`, `tokens.css` | Colors as design tokens. |
 
