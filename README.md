@@ -473,4 +473,8 @@ The tests use SQLite in memory or in `/dev/shm`, `fakeredis` for Valkey, fake la
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Evenbeam is licensed under the Apache License 2.0. Versions released before 2026-12-21 were published under the MIT License. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+## Trademarks
+
+The Evenbeam name and logo are not licensed under Apache 2.0 and may not be used to endorse or name derived products without permission.

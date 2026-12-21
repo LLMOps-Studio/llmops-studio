@@ -2,6 +2,7 @@
 name = "evenbeam"
 version = "0.1.0"
 description = "Evenbeam: open-source platform to build, evaluate and safely ship LLM agents. The control plane: projects, agent registry and release gates."
+license = "Apache-2.0"
 requires-python = ">=3.11"
 authors = [
   { name = "Muhammet Ali Varlık", email = "iletisim.muhammetalivarlik@gmail.com" }
