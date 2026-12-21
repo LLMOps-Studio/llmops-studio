@@ -5,8 +5,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from studio_client import StudioTestClient
 
-from llmops_studio.db.tables import AgentVersionRow, GateRunRow
-from llmops_studio.server import StudioApp
+from evenbeam.db.tables import AgentVersionRow, GateRunRow
+from evenbeam.server import StudioApp
 
 PASSWORD = "a-long-password-1"
 SPEC = {

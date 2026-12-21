@@ -5,8 +5,8 @@ from typing import ClassVar
 
 import pytest
 
-from llmops_studio.errors import InvalidInputError
-from llmops_studio.imports import (
+from evenbeam.errors import InvalidInputError
+from evenbeam.imports import (
     FieldMapping,
     TraceFormat,
     TraceMapper,
@@ -198,7 +198,7 @@ class TestJsonlAndFileRules:
             TraceReaders.read(TraceFormat.JSONL, content)
 
     def test_size_limit(self, monkeypatch):
-        from llmops_studio.imports.readers import TraceFile
+        from evenbeam.imports.readers import TraceFile
 
         monkeypatch.setattr(TraceFile, "MAX_BYTES", 10)
 

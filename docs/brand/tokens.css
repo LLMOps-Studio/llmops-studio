@@ -1,0 +1,18 @@
+:root {
+  --eb-ink: #1E1B4B;
+  --eb-amber: #F59E0B;
+  --eb-amber-light: #FCD34D;
+  --eb-amber-text: #B45309;
+  --eb-white: #FFFFFF;
+  --eb-bg-dark: #0B1220;
+  --eb-gray-50: #F8FAFC;
+  --eb-gray-100: #F1F5F9;
+  --eb-gray-200: #E2E8F0;
+  --eb-gray-300: #CBD5E1;
+  --eb-gray-400: #94A3B8;
+  --eb-gray-500: #64748B;
+  --eb-gray-600: #475569;
+  --eb-gray-700: #334155;
+  --eb-gray-800: #1E293B;
+  --eb-gray-900: #0F172A;
+}

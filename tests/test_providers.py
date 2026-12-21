@@ -5,12 +5,12 @@ import asyncio
 import pytest
 from gate_setup import GateStudio
 
-from llmops_studio.engine import NodeRunStatus
-from llmops_studio.nodes.checks import LatencyProfileNode
-from llmops_studio.nodes.payloads import Prediction, Predictions
-from llmops_studio.providers import GatewayAdminClient
-from llmops_studio.runs import NodeRunRecord
-from llmops_studio.runs.usage import UsageMeter
+from evenbeam.engine import NodeRunStatus
+from evenbeam.nodes.checks import LatencyProfileNode
+from evenbeam.nodes.payloads import Prediction, Predictions
+from evenbeam.providers import GatewayAdminClient
+from evenbeam.runs import NodeRunRecord
+from evenbeam.runs.usage import UsageMeter
 
 ADMIN = "/api/v1/admin"
 

@@ -3,7 +3,7 @@ import json
 import pytest
 from gate_setup import GateStudio
 
-from llmops_studio.cli import AgentTarget, Cli, CliError, StudioClient
+from evenbeam.cli import AgentTarget, Cli, CliError, StudioClient
 
 SPEC = """
 model: {model}

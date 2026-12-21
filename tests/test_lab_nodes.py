@@ -5,17 +5,17 @@ from typing import ClassVar
 import httpx
 import pytest
 
-from llmops_studio.assets import MediaType, UploadStorage
-from llmops_studio.client.errors import LabCallError
-from llmops_studio.client.labs import LabClient
-from llmops_studio.engine import (
+from evenbeam.assets import MediaType, UploadStorage
+from evenbeam.client.errors import LabCallError
+from evenbeam.client.labs import LabClient
+from evenbeam.engine import (
     NodeRunStatus,
     RunStatus,
     Workflow,
     WorkflowExecutor,
     WorkflowNode,
 )
-from llmops_studio.nodes import StudioCatalog
+from evenbeam.nodes import StudioCatalog
 
 REVIEW = {
     "status": "success",

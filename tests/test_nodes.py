@@ -1,11 +1,11 @@
 import asyncio
 
 import pytest
-from llmops_common.stats.gate_models import Verdict
+from evenbeam_sdk.stats.gate_models import Verdict
 from node_fakes import FakeChatClient, GateWorkflow, TicketDataset
 from pydantic import ValidationError
 
-from llmops_studio.engine import (
+from evenbeam.engine import (
     NodeRunStatus,
     RunContext,
     RunStatus,
@@ -13,10 +13,10 @@ from llmops_studio.engine import (
     WorkflowExecutor,
     WorkflowNode,
 )
-from llmops_studio.nodes import StudioCatalog
-from llmops_studio.nodes.decide import GateNode
-from llmops_studio.nodes.payloads import Rate
-from llmops_studio.nodes.sources import (
+from evenbeam.nodes import StudioCatalog
+from evenbeam.nodes.decide import GateNode
+from evenbeam.nodes.payloads import Rate
+from evenbeam.nodes.sources import (
     DatasetLoaderConfig,
     DatasetLoaderNode,
     PromptTemplateConfig,
@@ -196,7 +196,7 @@ class TestCatalog:
             assert node["config_schema"]["type"] == "object"
 
     def test_workflow_yaml_of_the_gate_validates(self):
-        from llmops_studio.engine import WorkflowFile, WorkflowValidator
+        from evenbeam.engine import WorkflowFile, WorkflowValidator
 
         workflow = GateWorkflow.build(candidate="good", baseline="base")
         loaded: Workflow = WorkflowFile.loads(WorkflowFile.dumps(workflow))

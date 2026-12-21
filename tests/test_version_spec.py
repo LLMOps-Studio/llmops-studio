@@ -9,9 +9,9 @@ from fastapi.testclient import TestClient
 from gate_setup import AGENT, PASSWORD, GateStudio
 from studio_client import StudioTestClient
 
-from llmops_studio.agents import VersionSpec
-from llmops_studio.runs import VersionSpecDrafter
-from llmops_studio.runs.models import RunRecord
+from evenbeam.agents import VersionSpec
+from evenbeam.runs import VersionSpecDrafter
+from evenbeam.runs.models import RunRecord
 
 SPEC = {"model": "good", "prompt": {"name": "triage", "template": "Ticket: {text}"}}
 

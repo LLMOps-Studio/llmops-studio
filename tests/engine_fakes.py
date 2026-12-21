@@ -5,7 +5,7 @@ from typing import Any
 
 from pydantic import Field
 
-from llmops_studio.engine import (
+from evenbeam.engine import (
     Node,
     NodeCatalog,
     NodeConfig,

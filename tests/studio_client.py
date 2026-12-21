@@ -8,9 +8,9 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 from node_fakes import FakeGatewayAdmin, FakeLabDirectory, FakeModelDirectory
 
-from llmops_studio.config.settings import StudioConfig
-from llmops_studio.engine import NodeCatalog
-from llmops_studio.server import StudioApp
+from evenbeam.config.settings import StudioConfig
+from evenbeam.engine import NodeCatalog
+from evenbeam.server import StudioApp
 
 
 class StudioTestClient:

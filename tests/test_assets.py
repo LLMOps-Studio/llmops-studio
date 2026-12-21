@@ -3,8 +3,8 @@ import json
 import pytest
 from gate_setup import GateStudio
 
-from llmops_studio.assets import AssetKind, UploadRules, UploadStorage
-from llmops_studio.errors import InvalidInputError
+from evenbeam.assets import AssetKind, UploadRules, UploadStorage
+from evenbeam.errors import InvalidInputError
 
 ASSETS = "/api/v1/assets"
 
@@ -80,7 +80,7 @@ class TestUploadRules:
 class TestUploadStorage:
     def test_same_content_is_one_file(self, tmp_path):
         storage = UploadStorage(tmp_path)
-        from llmops_studio.assets import MediaType
+        from evenbeam.assets import MediaType
 
         first = storage.put(b"abc", MediaType.TXT)
         second = storage.put(b"abc", MediaType.TXT)
@@ -89,8 +89,8 @@ class TestUploadStorage:
         assert [path.name for path in tmp_path.iterdir()] == [f"{first}.txt"]
 
     def test_a_path_is_only_a_sha256(self, tmp_path):
-        from llmops_studio.assets import MediaType
-        from llmops_studio.errors import NotFoundError
+        from evenbeam.assets import MediaType
+        from evenbeam.errors import NotFoundError
 
         with pytest.raises(NotFoundError):
             UploadStorage(tmp_path).path("../studio", MediaType.JSONL)

@@ -6,7 +6,7 @@ import asyncio
 from node_fakes import FakeLabDirectory
 from studio_client import StudioTestClient
 
-from llmops_studio.client.lab_directory import LabDirectory
+from evenbeam.client.lab_directory import LabDirectory
 
 REVIEW_RUN = {
     "workflow": {

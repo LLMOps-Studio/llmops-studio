@@ -15,7 +15,7 @@ admin_password="e2e-$(openssl rand -hex 12)"
 here="$(cd "$(dirname "$0")/.." && pwd)"
 
 GATEWAY_CONFIG="$here/ci/gateway-mock.yaml" MOCK_SEED=7 \
-  llmops-gateway serve --port "$gateway_port" >"$workdir/gateway.log" 2>&1 &
+  evenbeam-gateway serve --port "$gateway_port" >"$workdir/gateway.log" 2>&1 &
 echo $! >"$workdir/gateway.pid"
 
 export GATEWAY_URL="http://127.0.0.1:${gateway_port}"
@@ -23,11 +23,11 @@ export STUDIO_DATABASE_URL="sqlite+aiosqlite:///${workdir}/studio.db"
 (
   cd "$here"
   STUDIO_ADMIN_USERNAME=admin STUDIO_ADMIN_PASSWORD="$admin_password" \
-    python -m uvicorn llmops_studio.app:app --port "$studio_port" \
+    python -m uvicorn evenbeam.app:app --port "$studio_port" \
     >"$workdir/studio.log" 2>&1 &
   echo $! >"$workdir/studio.pid"
   if [ "${STUDIO_EXECUTOR:-inline}" = celery ]; then
-    celery -A llmops_studio.worker.app worker -Q runs --concurrency 2 \
+    celery -A evenbeam.worker.app worker -Q runs --concurrency 2 \
       --loglevel INFO >"$workdir/worker.log" 2>&1 &
     echo $! >"$workdir/worker.pid"
   fi

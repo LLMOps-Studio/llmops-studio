@@ -1,17 +1,31 @@
-# LLMOps Studio
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/evenbeam-logo-dark.svg">
+  <img src="docs/brand/evenbeam-logo.svg" alt="Evenbeam" height="48">
+</picture>
 
-> Part of **[LLMOps Studio](https://github.com/LLMOps-Studio/llmops-platform)**: an on-prem station that measures LLM reliability with statistics and blocks bad releases in CI.
+# Evenbeam
 
-**The control plane: projects, teams, an agent registry with immutable versions, and release gates that block a bad agent version before production.**
+**Open-source platform to build, evaluate and safely ship LLM agents.**
+
+_Formerly LLMOps Studio._
+
+This repository is the control plane: projects, teams, an agent registry with immutable versions, and release gates that block a bad agent version before production.
 
 > **Language note.** This README uses ASD-STE100 Simplified Technical English: short sentences, active voice, one meaning for each word.
 
-![LLMOps Studio Canvas](docs/workflow-studio.png "LLMOps Studio workflow canvas")
+![Workflow Studio: a release gate as a graph, after a run](docs/workflow-studio.png "Workflow Studio")
+
+| Fleet | Agent | Gate run |
+| --- | --- | --- |
+| [![Fleet: the agents of a project and their last gate](docs/screenshots/fleet.png)](docs/screenshots/fleet.png) | [![Agent: the release flow and the versions](docs/screenshots/agent.png)](docs/screenshots/agent.png) | [![Gate run: each check with its 95% interval](docs/screenshots/gate-run.png)](docs/screenshots/gate-run.png) |
+| The agents of a project, their stage and their last gate. | The release flow of one agent and its immutable versions. | Each check with its 95% interval and the threshold. |
+
+Try the UI with sample data in the [demo of evenbeam-ui](https://github.com/evenbeam/evenbeam-ui#demo-on-github-pages).
 
 ## Contents
 
 - [Highlights](#highlights)
-- [Role in LLMOps Studio](#role-in-llmops-studio)
+- [Role in Evenbeam](#role-in-evenbeam)
 - [Quick start](#quick-start)
 - [Sign-in and access](#sign-in-and-access)
 - [Projects](#projects)
@@ -19,7 +33,7 @@
 - [Golden sets from traces](#golden-sets-from-traces)
 - [Agent registry](#agent-registry)
 - [Release gates](#release-gates)
-- [CLI: llmops gate](#cli-llmops-gate)
+- [CLI: evenbeam gate](#cli-evenbeam-gate)
 - [GitHub Action](#github-action)
 - [Run execution](#run-execution)
 - [Nightly check, run queue and quotas](#nightly-check-run-queue-and-quotas)
@@ -43,38 +57,38 @@
 | Release gates | A suite runs the agent version on a dataset and compares the result with the production version. The verdict is `PASS`, `FAIL`, `NOT_ENOUGH_DATA` or `ERROR`. |
 | Promotion rule | Only a lead can promote a version to production, and only when its latest gate verdict is `PASS`. An admin override needs a reason and goes to the audit log. |
 | Change detection | The same version, baseline, suite (with its dataset bytes) and resolved inputs reuse the earlier result. A gate records the provider, upstream model and Ollama digest of each model, the dataset and corpus sha256 and the saved prompt (`resolved`). After `ollama pull` changes a digest, the gate runs again. `force` runs the gate again. |
-| CI | The `llmops gate` CLI and a composite GitHub Action. Exit code 0 passes, 1 blocks, 2 is an error. |
+| CI | The `evenbeam gate` CLI and a composite GitHub Action. Exit code 0 passes, 1 blocks, 2 is an error. |
 | Execution | Runs execute in the API process (development) or in Celery workers on Valkey (platform). A queue starts the runs within a limit for the stack and a limit for each project. A reaper closes runs whose worker stopped. |
 | Nightly check | Each night the production versions are checked again. A gate runs only when an input changed (model digest, suite, dataset, corpus, prompt) or the last gate is old. The report tells why each gate ran. |
 | Quotas | An admin can set a daily limit of model requests and tokens for each project. Over the limit, a new run, gate or lab call gets HTTP 429. |
 
-## Role in LLMOps Studio
+## Role in Evenbeam
 
 ```mermaid
 flowchart LR
-  dev[Engineer or CI] -->|llmops gate / API key| core[studio-core]
+  dev[Engineer or CI] -->|evenbeam gate / API key| core[studio-core]
   ui[studio-ui] -->|session cookie| core
   core -->|registry, gates, audit| db[(Postgres)]
   core -->|run tasks, run events| vk[(Valkey)]
   vk --> w[studio-worker xN]
   beat[studio-beat] -->|nightly gates, reaper| vk
-  w -->|LLM calls with a key| gw[llmops-gateway]
+  w -->|LLM calls with a key| gw[evenbeam-gateway]
   w --> db
 ```
 
-studio-core holds the state and the rules. The workers execute the runs. All LLM calls go through [llmops-gateway](https://github.com/LLMOps-Studio/llmops-gateway); the gateway limits the in-flight requests of each provider, thus more workers do not overload one GPU.
+studio-core holds the state and the rules. The workers execute the runs. All LLM calls go through [evenbeam-gateway](https://github.com/evenbeam/evenbeam-gateway); the gateway limits the in-flight requests of each provider, thus more workers do not overload one GPU.
 
 ## Quick start
 
 The platform stack starts studio-core, the workers, Postgres, Valkey and the gateway:
 
 ```bash
-cd ../llmops-platform
+cd ../evenbeam-platform
 make up      # creates the keys and secrets, then starts the stack
 make smoke   # signs in and runs a release gate on the mock model
 ```
 
-The first admin is `admin`. The password is `STUDIO_ADMIN_PASSWORD` in `llmops-platform/secrets/studio.env`.
+The first admin is `admin`. The password is `STUDIO_ADMIN_PASSWORD` in `evenbeam-platform/secrets/studio.env`.
 
 Development mode (runs execute in the API process, SQLite database):
 
@@ -83,7 +97,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 export GATEWAY_URL=http://localhost:8080
 export STUDIO_ADMIN_USERNAME=admin STUDIO_ADMIN_PASSWORD=change-me-now
-uvicorn llmops_studio.app:app --reload --port 8000
+uvicorn evenbeam.app:app --reload --port 8000
 ```
 
 `scripts/e2e_stack.sh` starts the gateway with the mock provider and studio-core, and makes a team, two agents and an API key. CI uses this script. `STUDIO_EXECUTOR=celery` also starts a worker.
@@ -153,7 +167,7 @@ Studio does not connect to live traffic. You export traces from your tool and up
 3. **Review** (`PATCH /candidates/{id}`): edit a row, or reject it.
 4. **Accept** (`POST /imports/{id}/accept`): the rows go into a dataset as one new version. A row with an empty expected field cannot be accepted: a person writes the expected answer.
 
-Edit `src/llmops_studio/auth/roles.yaml` to change the permissions of a role.
+Edit `src/evenbeam/auth/roles.yaml` to change the permissions of a role.
 
 ## Agent registry
 
@@ -226,15 +240,15 @@ The suite hash includes the bytes of the dataset. Thus a change to the data runs
 
 **Datasets and corpora by name.** A version can name its corpus (`corpus_ref: hr-handbook`), and the gate settings can name a dataset (`dataset: refund-golden`). The gate then reads the official version of that asset, else its latest version, and writes its sha256 in `resolved`. A sha256 in `corpus_ref` always reads that one version.
 
-## CLI: llmops gate
+## CLI: evenbeam gate
 
 The CLI needs only `httpx`, `pyyaml` and `pydantic`.
 
 ```bash
 export STUDIO_URL=http://localhost:8000 STUDIO_API_KEY=lst_...
-llmops gate support/refund-bot --spec agent.yaml --suite chat
-llmops gate support/refund-bot@v3 --format json --output report.json
-llmops gate refund-bot@v3 --project support
+evenbeam gate support/refund-bot --spec agent.yaml --suite chat
+evenbeam gate support/refund-bot@v3 --format json --output report.json
+evenbeam gate refund-bot@v3 --project support
 ```
 
 The target is `project/agent[@vN]`, as a gate report names a version, or, with `--project`, `agent[@vN]`. A team project has the slug of its team, so `team/agent` names the agent of the team's project.
@@ -259,7 +273,7 @@ The target is `project/agent[@vN]`, as a gate report names a version, or, with `
 ## GitHub Action
 
 ```yaml
-- uses: LLMOps-Studio/llmops-studio@main
+- uses: evenbeam/evenbeam@main
   with:
     target: support/refund-bot
     spec: agents/refund-bot.yaml
@@ -287,8 +301,8 @@ Outputs: `verdict`, `exit-code` and `report`. The report also goes to the job su
 Commands of the platform services:
 
 ```bash
-celery -A llmops_studio.worker.app worker -Q runs --concurrency 2
-celery -A llmops_studio.worker.app beat
+celery -A evenbeam.worker.app worker -Q runs --concurrency 2
+celery -A evenbeam.worker.app beat
 ```
 
 While a run executes, its worker writes a heartbeat every 30 seconds. Every 5 minutes, the reaper closes:
@@ -316,7 +330,7 @@ If a stopped worker sends its result after the reaper closed the run, the studio
 
 ## Upload checks
 
-studio-core stores three kinds of uploads: datasets (JSONL), corpora (PDF or text) and trace files (JSON or JSONL). Before it stores a file, it does these light checks (`llmops_studio.uploads`):
+studio-core stores three kinds of uploads: datasets (JSONL), corpora (PDF or text) and trace files (JSON or JSONL). Before it stores a file, it does these light checks (`evenbeam.uploads`):
 
 | Check | Rule |
 |---|---|
@@ -385,9 +399,9 @@ All paths start with `/api/v1`. `{agent}` is `/agents/{agent}?project=<project>`
 
 Swagger UI is at `/docs`. Click **Authorize** and paste an API key: a bearer key needs no CSRF token.
 
-`python -m llmops_studio.demo` loads sample data through the API: team `support` with its team project, a lead (`lena`), a viewer (`vic`), `refund-bot` with a weak v1 and a good v2 prompt, and `ticket-triage`. It needs `STUDIO_ADMIN_USERNAME` and `STUDIO_ADMIN_PASSWORD`; `STUDIO_DEMO_PASSWORD` sets the password of the demo users. It can run again and does not add items twice. In the platform, `make demo` runs it.
+`python -m evenbeam.demo` loads sample data through the API: team `support` with its team project, a lead (`lena`), a viewer (`vic`), `refund-bot` with a weak v1 and a good v2 prompt, and `ticket-triage`. It needs `STUDIO_ADMIN_USERNAME` and `STUDIO_ADMIN_PASSWORD`; `STUDIO_DEMO_PASSWORD` sets the password of the demo users. It can run again and does not add items twice. In the platform, `make demo` runs it.
 
-`python -m llmops_studio.openapi openapi.json` writes the OpenAPI document without a server. studio-ui generates its typed client from this file.
+`python -m evenbeam.openapi openapi.json` writes the OpenAPI document without a server. studio-ui generates its typed client from this file.
 
 ## Configuration
 
@@ -405,7 +419,7 @@ Swagger UI is at `/docs`. Click **Authorize** and paste an API key: a bearer key
 | `STUDIO_DEMO_FLEET`, `STUDIO_DEMO_FLEET_MODEL` | `0`, `mock` | The demo loads this number of fleet agents, each with a gate on this model. |
 | `STUDIO_SUITES_DIR`, `STUDIO_DATASETS_DIR` | `suites`, `datasets` | Suite files and their datasets (in git). |
 | `STUDIO_UPLOADS_DIR` | `uploads` | Uploaded datasets and corpora, one file per sha256. studio-core and the workers must share it. |
-| `GATEWAY_URL` | `OLLAMA_HOST`, else `http://localhost:8080` | URL of llmops-gateway. |
+| `GATEWAY_URL` | `OLLAMA_HOST`, else `http://localhost:8080` | URL of evenbeam-gateway. |
 | `REVIEW_LAB_URL`, `MEMORY_LAB_URL`, `SCHEMA_LAB_URL`, `PROMPT_LAB_URL`, `RAG_LAB_URL` | `http://<lab service>:8000` | URLs of the lab services for the lab nodes. A lab whose host name does not resolve is not installed: its compose profile does not run. |
 | `GATEWAY_ADMIN_KEY_FILE` | | A file with `LLM_API_KEY=<admin key>`, for the Providers page. Only studio-core needs it. |
 | `CORS_ALLOWED_ORIGINS` | `localhost:5173`, `localhost:3000` | Origins of the UI. |
@@ -464,4 +478,8 @@ The tests use SQLite in memory or in `/dev/shm`, `fakeredis` for Valkey, fake la
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Evenbeam is licensed under the Apache License 2.0. Versions released before 2026-12-21 were published under the MIT License. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+## Trademarks
+
+The Evenbeam name and logo are not licensed under Apache 2.0 and may not be used to endorse or name derived products without permission.

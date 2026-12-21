@@ -4,7 +4,7 @@ import pytest
 from gate_setup import AGENT, GateStudio
 from test_assets import Jsonl
 
-from llmops_studio.gates import GateSettings, SuiteStore
+from evenbeam.gates import GateSettings, SuiteStore
 
 SETTINGS = AGENT + "/gate-settings"
 

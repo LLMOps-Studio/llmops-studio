@@ -5,7 +5,7 @@ from engine_fakes import FakeCatalog
 from fastapi.testclient import TestClient
 from studio_client import StudioTestClient
 
-from llmops_studio.runs import RunEventStream
+from evenbeam.runs import RunEventStream
 
 PIPELINE = {
     "name": "pipeline",
@@ -163,7 +163,7 @@ class TestRuns:
     def test_health(self, client):
         assert client.get("/health").json() == {
             "status": "healthy",
-            "service": "llmops-studio",
+            "service": "evenbeam",
         }
 
 

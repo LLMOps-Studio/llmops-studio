@@ -1,4 +1,4 @@
-name: llmops-studio
+name: evenbeam
 
 channels:
   - conda-forge

@@ -6,8 +6,8 @@ from fastapi.testclient import TestClient
 from gate_setup import AGENT, PASSWORD, GateStudio
 from studio_client import StudioTestClient
 
-from llmops_studio.demo.fleet import FleetSeeder
-from llmops_studio.demo.models import DemoData, DemoTeam
+from evenbeam.demo.fleet import FleetSeeder
+from evenbeam.demo.models import DemoData, DemoTeam
 
 
 @pytest.fixture

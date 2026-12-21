@@ -3,7 +3,7 @@ from engine_fakes import FakeCatalog
 from fastapi.testclient import TestClient
 from studio_client import StudioTestClient
 
-from llmops_studio.auth import AccessPolicy, Principal, Role
+from evenbeam.auth import AccessPolicy, Principal, Role
 
 WORKFLOW = {
     "workflow": {"name": "w", "nodes": [{"id": "src", "type": "source"}]},
@@ -45,6 +45,17 @@ class TestSignIn:
 
         entries = client.get("/api/v1/audit?action=auth.login_failed").json()
         assert [entry["target"] for entry in entries] == ["user:admin"]
+
+    def test_audit_pages_go_back_with_before(self, studio):
+        client, _ = studio
+        for _ in range(3):
+            anonymous(client).post(
+                "/api/v1/auth/login", json={"username": "admin", "password": "wrong"}
+            )
+        first = client.get("/api/v1/audit?limit=2").json()
+        older = client.get(f"/api/v1/audit?limit=2&before={first[-1]['id']}").json()
+        assert len(first) == 2
+        assert older and all(entry["id"] < first[-1]["id"] for entry in older)
 
     def test_unknown_user_gets_the_same_answer(self, studio):
         client, _ = studio

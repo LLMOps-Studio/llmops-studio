@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from gate_setup import AGENT, GateStudio
 from sqlalchemy import update
 
-from llmops_studio.db.tables import GateRunRow
+from evenbeam.db.tables import GateRunRow
 
 NIGHTS = "/api/v1/revalidation/nights"
 PREVIEW = "/api/v1/revalidation/preview"

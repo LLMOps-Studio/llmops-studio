@@ -18,7 +18,7 @@ from sqlalchemy import (
     text,
 )
 
-from llmops_studio.db import Base, Migrator
+from evenbeam.db import Base, Migrator
 
 
 class TestMigrations:

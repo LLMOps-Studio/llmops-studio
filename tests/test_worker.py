@@ -7,21 +7,21 @@ from gate_setup import AGENT, GateStudio
 from node_fakes import TicketDataset
 from sqlalchemy import update
 
-from llmops_studio.agents import TeamCreate
-from llmops_studio.auth import Principal
-from llmops_studio.config.settings import StudioConfig
-from llmops_studio.db import Migrator
-from llmops_studio.db.tables import RunRow
-from llmops_studio.engine import RunEvent, RunStatus, Workflow, WorkflowNode
-from llmops_studio.runs import (
+from evenbeam.agents import TeamCreate
+from evenbeam.auth import Principal
+from evenbeam.config.settings import StudioConfig
+from evenbeam.db import Migrator
+from evenbeam.db.tables import RunRow
+from evenbeam.engine import RunEvent, RunStatus, Workflow, WorkflowNode
+from evenbeam.runs import (
     CeleryLauncher,
     InlineLauncher,
     RunRequest,
     ValkeyEventBroker,
 )
-from llmops_studio.services import StudioServices
-from llmops_studio.worker.app import app as worker_app
-from llmops_studio.worker.tasks import WorkerJobs
+from evenbeam.services import StudioServices
+from evenbeam.worker.app import app as worker_app
+from evenbeam.worker.tasks import WorkerJobs
 
 LOADER_ONLY = Workflow(
     name="load",

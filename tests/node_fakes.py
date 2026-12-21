@@ -4,10 +4,10 @@ import json
 from pathlib import Path
 from typing import Any, ClassVar
 
-from llmops_studio.client.lab_directory import LabDirectory
-from llmops_studio.client.models import ChatMessage, ChatReply, LabStatus
-from llmops_studio.engine import Workflow, WorkflowEdge, WorkflowNode
-from llmops_studio.providers import ProviderReport, ProviderStatus
+from evenbeam.client.lab_directory import LabDirectory
+from evenbeam.client.models import ChatMessage, ChatReply, LabStatus
+from evenbeam.engine import Workflow, WorkflowEdge, WorkflowNode
+from evenbeam.providers import ProviderReport, ProviderStatus
 
 
 class FakeChatClient:

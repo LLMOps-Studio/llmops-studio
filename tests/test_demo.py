@@ -2,7 +2,7 @@ import yaml
 from fastapi.testclient import TestClient
 from studio_client import StudioTestClient
 
-from llmops_studio.demo import DemoData, DemoSeeder
+from evenbeam.demo import DemoData, DemoSeeder
 
 
 class TestDemoSeeder:
