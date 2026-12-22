@@ -1,13 +1,15 @@
 # Changelog
 
-## Unreleased (Stage 5: v1.0.0)
+## 1.0.0 (2026-12-22)
 
 ### Changed
 - Renamed to Evenbeam: the repository is `evenbeam` (was `llmops-studio`), the package is `evenbeam` (was `llmops_studio`) and the command is `evenbeam` (was `llmops`), for example `evenbeam gate support/refund-bot@v3`. The GitHub Action is `evenbeam/evenbeam`. Brand files are in `docs/brand`.
+- README: shorter, without old stage names.
 
 ### Added
-- Upload checks (`llmops_studio.uploads`): the kind of a file from its first bytes (archives, programs and pickles are refused), NUL bytes in text, PDF active content (`/JavaScript`, `/JS`, `/OpenAction`, `/AA`, `/Launch`, embedded files) and limits on the compressed streams of a PDF. A refused upload gets HTTP 422 `unsafe_file` and the audit entry `upload.rejected`.
+- Upload checks (`evenbeam.uploads`): the kind of a file from its first bytes (archives, programs and pickles are refused), NUL bytes in text, PDF active content (`/JavaScript`, `/JS`, `/OpenAction`, `/AA`, `/Launch`, embedded files) and limits on the compressed streams of a PDF. A refused upload gets HTTP 422 `unsafe_file` and the audit entry `upload.rejected`.
 - README: the upload checks and a note about prompt injection.
+- Sign-up with team invite links. A team lead or an admin makes a link with a team role, an optional project role, an expiry (1 to 30 days) and a limit of sign-ups (1 to 500). Each person picks a username and a password at `/join/<token>` and joins with the roles of the link. Only the hash of the token is stored. Audit entries `invite.create`, `invite.revoke`, `invite.accept`. Migration 0014.
 
 ### Fixed
 - A trace import stops to read the upload when it passes 10 MB. Before, it read the whole file first.

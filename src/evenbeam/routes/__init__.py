@@ -7,6 +7,7 @@ from .catalog import CatalogRoutes
 from .fleet import FleetRoutes
 from .gates import GateRoutes
 from .imports import ImportRoutes
+from .invites import InviteRoutes
 from .labs import LabProxyRoutes
 from .nodes import NodeRoutes
 from .notes import NoteRoutes
@@ -29,6 +30,7 @@ __all__ = [
     "FleetRoutes",
     "GateRoutes",
     "ImportRoutes",
+    "InviteRoutes",
     "LabProxyRoutes",
     "NodeRoutes",
     "NoteRoutes",

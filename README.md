@@ -11,7 +11,7 @@ _Formerly LLMOps Studio._
 
 This repository is the control plane: projects, teams, an agent registry with immutable versions, and release gates that block a bad agent version before production.
 
-> **Language note.** This README uses ASD-STE100 Simplified Technical English: short sentences, active voice, one meaning for each word.
+> This README uses ASD-STE100 Simplified Technical English.
 
 ![Workflow Studio: a release gate as a graph, after a run](docs/workflow-studio.png "Workflow Studio")
 
@@ -51,7 +51,7 @@ Try the UI with sample data in the [demo of evenbeam-ui](https://github.com/even
 |---|---|
 | Projects | Personal and team projects. A user sees only their personal projects and the projects of their teams. Agents, datasets, prompts, workflows and runs belong to one project. |
 | Golden sets from traces | Upload a JSONL, Langfuse or OTel (OTLP JSON) trace file. Map the fields, review the candidate rows and accept them into a dataset as one new version. |
-| Sign-in | argon2id passwords. Browser session in an httpOnly cookie with CSRF protection. API keys for CI and scripts. |
+| Sign-in | argon2id passwords. Sign-up with a team invite link. Browser session in an httpOnly cookie with CSRF protection. API keys for CI and scripts. |
 | Access | Team roles `viewer`, `engineer` and `lead` in `roles.yaml`. Platform admins. An audit log of all changes. |
 | Agent registry | Each version is immutable and has a content hash of model, prompt, tools and params. Stages: `dev`, `candidate`, `production`, `retired`. |
 | Release gates | A suite runs the agent version on a dataset and compares the result with the production version. The verdict is `PASS`, `FAIL`, `NOT_ENOUGH_DATA` or `ERROR`. |
@@ -111,6 +111,8 @@ uvicorn evenbeam.app:app --reload --port 8000
 
 Too many failed sign-ins from one address or for one user name cause a temporary block.
 
+**Sign-up with an invite link.** A team lead or an admin makes a link on the Teams page (`POST /api/v1/teams/{team}/invites`). The link has a team role, an optional project and project role, an expiry (1 to 30 days) and a limit of sign-ups (1 to 500). Share one link with the whole team. Each person opens `/join/<token>`, picks a username and a password and joins with the roles of the link. The server keeps only a hash of the token. A lead can revoke a link at any time. The audit log records `invite.create`, `invite.revoke` and `invite.accept`.
+
 A team role gives access to the team. A project role gives access to one team project. A team lead is a lead in every project of the team. A role includes the permissions of the roles above it in the table.
 
 | Project role | Permissions |
@@ -121,7 +123,7 @@ A team role gives access to the team. A project role gives access to one team pr
 | `lead` | `engineer`, and: promote to `production`, retire versions, mark the official golden set, add and remove project members. |
 | Platform admin | Users, teams, providers, the audit log, gate overrides. An admin sees a team project only as a member of the team. |
 
-The permissions are in `roles.yaml`. You can change them there.
+To change the permissions, edit `src/evenbeam/auth/roles.yaml`.
 
 ## Projects
 
@@ -167,13 +169,11 @@ Studio does not connect to live traffic. You export traces from your tool and up
 3. **Review** (`PATCH /candidates/{id}`): edit a row, or reject it.
 4. **Accept** (`POST /imports/{id}/accept`): the rows go into a dataset as one new version. A row with an empty expected field cannot be accepted: a person writes the expected answer.
 
-Edit `src/evenbeam/auth/roles.yaml` to change the permissions of a role.
-
 ## Agent registry
 
 An agent belongs to a project and has a type: `extraction`, `rag`, `chat` or `code`. The type selects the default gate suite.
 
-A version is the spec of an agent: model, prompt, tools and params. You cannot change a version. A different spec makes a new version. The same spec gives the same content hash, and the registry returns the version that exists. A reference looks like `<project>/<agent>@vN`, for example `support/refund-bot@v3`. A team project has the slug of its team, so the references of Stage 1 do not change.
+A version is the spec of an agent: model, prompt, tools and params. You cannot change a version. A different spec makes a new version. The same spec gives the same content hash, and the registry returns the version that exists. A reference looks like `<project>/<agent>@vN`, for example `support/refund-bot@v3`.
 
 ```mermaid
 stateDiagram-v2
@@ -221,7 +221,7 @@ checks:
 
 A failed review names no line, so its lines count as missed. bandit, pylint and the AST check run in each review, so the rates measure the whole reviewer, not the model alone. The suite has no baseline comparison.
 
-**Comparison with the baseline.** `vs_baseline` is a non-inferiority test on the same items. For each metric, the studio calculates the difference p_candidate − p_baseline and its one-sided lower bound at level 1 − alpha (Newcombe's paired score interval). The check passes when the lower bound is at least −margin. It fails when the observed difference is −margin or worse. When the observed difference is better than −margin but the interval is too wide, the result is `NOT_ENOUGH_DATA`, and `n_needed` gives the approximate number of items that is enough. Each metric must pass (intersection-union), so there is no multiplicity correction. The McNemar p-value is in the details for information.
+**Comparison with the baseline.** `vs_baseline` is a non-inferiority test on the same items. For each metric, the studio calculates the difference p_candidate − p_baseline and its one-sided lower bound at level 1 − alpha (Newcombe's paired score interval). The check passes when the lower bound is at least −margin. It fails when the observed difference is −margin or worse. When the observed difference is better than −margin but the interval is too wide, the result is `NOT_ENOUGH_DATA`, and `n_needed` gives the approximate number of items that is enough. Each metric must pass (intersection-union), so there is no multiplicity correction.
 
 The studio compiles a suite into a normal workflow and runs it. The gate node of the workflow gives the verdict:
 
@@ -236,7 +236,7 @@ The suite hash includes the bytes of the dataset. Thus a change to the data runs
 
 **Gate settings of an agent.** A lead can give an agent its own suite, an uploaded dataset version and stricter thresholds (`PUT {agent}/gate-settings`). A threshold can only go up, and a p95 limit only down; a looser value gets HTTP 422. An uploaded dataset must have the fields of the suite. The suite hash then includes the sha256 of the uploaded version and the changed thresholds, so a gate after a change does not reuse an earlier result.
 
-**Datasets and prompts of a project.** Uploads are immutable: every change is a new version, stored once under its sha256 in `STUDIO_UPLOADS_DIR`. A JSONL dataset is UTF-8, at most 10 MB and 20,000 rows, one JSON object per line; a corpus is a PDF or a text file of at most 10 MB. Stage 1 has one project, `personal`; migration 0005 creates it. The nightly check runs the gates of production versions whose inputs changed (see [Nightly check, run queue and quotas](#nightly-check-run-queue-and-quotas)).
+**Datasets and prompts of a project.** Uploads are immutable: every change is a new version, stored once under its sha256 in `STUDIO_UPLOADS_DIR`. A JSONL dataset is UTF-8, at most 10 MB and 20,000 rows, one JSON object per line; a corpus is a PDF or a text file of at most 10 MB.
 
 **Datasets and corpora by name.** A version can name its corpus (`corpus_ref: hr-handbook`), and the gate settings can name a dataset (`dataset: refund-golden`). The gate then reads the official version of that asset, else its latest version, and writes its sha256 in `resolved`. A sha256 in `corpus_ref` always reads that one version.
 
@@ -355,6 +355,8 @@ All paths start with `/api/v1`. `{agent}` is `/agents/{agent}?project=<project>`
 | `GET /me` | signed in | The user, the teams and the permissions. |
 | `GET, POST /me/api-keys`, `DELETE /me/api-keys/{prefix}` | signed in | API keys of the user. |
 | `GET, POST /users`, `GET /audit` | admin | Users, audit log. |
+| `GET, POST /teams/{team}/invites`, `DELETE /teams/{team}/invites/{prefix}` | `team.members` | Invite links of a team. The token is in the `POST` answer only. |
+| `GET /invites/{token}`, `POST /invites/{token}/accept` | | The team and the roles of a link; sign up and sign in. |
 | `GET, POST /teams` | `team.read` / admin | Teams. |
 | `PUT, DELETE /teams/{team}/members/{username}` | `team.members` | Team members and roles. |
 | `GET, POST /projects`, `GET, PATCH /projects/{slug}` | signed in / `project.write` | Projects that you see, with counts of agents, datasets, corpora, prompts and workflows. `PATCH` renames or archives. |

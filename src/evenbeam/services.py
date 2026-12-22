@@ -25,6 +25,7 @@ from evenbeam.gates import (
     SuiteStore,
 )
 from evenbeam.imports.service import TraceImportService
+from evenbeam.invites import InviteService
 from evenbeam.labproxy import LabProxyService
 from evenbeam.nodes import StudioCatalog
 from evenbeam.notes import NoteService
@@ -71,6 +72,7 @@ class StudioServices:
         self.audit = AuditLog(self.database)
         self.auth = AuthService(self.database, self.audit)
         self.policy = AccessPolicy.load()
+        self.invites = InviteService(self.database, self.policy)
         self.projects = ProjectService(self.database, self.policy)
         self.notes = NoteService(self.database, self.policy)
         self.registry = RegistryService(self.database, self.policy)
