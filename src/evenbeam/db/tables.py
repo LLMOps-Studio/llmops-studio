@@ -168,6 +168,35 @@ class MembershipRow(Base):
     role: Mapped[str] = mapped_column(String(20))
 
 
+class InviteRow(Base):
+    """A sign-up link of one team. Only the token's hash is stored; the
+    prefix names the link in lists. A person who opens the link picks a
+    username and a password and joins the team (and, optionally, one team
+    project) with the roles of the link."""
+
+    __tablename__ = "invites"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    prefix: Mapped[str] = mapped_column(String(16), unique=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    team_id: Mapped[int] = mapped_column(
+        ForeignKey("teams.id", ondelete="CASCADE"), index=True
+    )
+    role: Mapped[str] = mapped_column(String(20))
+    project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE")
+    )
+    project_role: Mapped[str | None] = mapped_column(String(20))
+    created_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime]
+    expires_at: Mapped[datetime]
+    max_uses: Mapped[int]
+    uses: Mapped[int] = mapped_column(default=0)
+    revoked_at: Mapped[datetime | None]
+
+
 class ProjectRow(Base):
     """A workspace of agents, datasets, prompts, workflows and runs.
 

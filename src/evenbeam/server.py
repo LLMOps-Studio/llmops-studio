@@ -33,6 +33,7 @@ from evenbeam.routes import (
     FleetRoutes,
     GateRoutes,
     ImportRoutes,
+    InviteRoutes,
     LabProxyRoutes,
     NodeRoutes,
     NoteRoutes,
@@ -95,6 +96,7 @@ class StudioApp(StudioServices):
             SystemRoutes(self.system, self.providers, self.authenticator),
             AuthRoutes(self.auth, self.authenticator, self.policy),
             AdminRoutes(self.auth, self.audit, self.authenticator, self.policy),
+            InviteRoutes(self.invites, self.auth, self.authenticator, self.policy),
             ProjectRoutes(self.projects, self.authenticator),
             AgentRoutes(self.registry, self.authenticator),
             GateRoutes(
