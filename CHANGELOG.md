@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased (1.1)
+
+### Added
+- `GET /models` gives `details`: the provider of each model, and whether it runs on this installation (`local`). A value that the gateway does not tell is `null`.
+
 ## 1.0.1 (2026-12-24)
 
 ### Added

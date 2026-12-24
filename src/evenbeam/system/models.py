@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from evenbeam.client.models import LabStatus
+from evenbeam.providers import ModelPlace
 
 
 class GatewayStatus(BaseModel):
@@ -30,3 +31,5 @@ class ModelList(BaseModel):
     # Empty when the gateway does not answer.
     models: list[str]
     reachable: bool
+    # The same models with the place where each one runs.
+    details: list[ModelPlace] = []

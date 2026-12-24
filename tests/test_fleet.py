@@ -68,7 +68,7 @@ class TestSystemAndUsers:
 
     def test_model_list_is_empty_without_a_gateway(self, gates):
         body = gates.users["viewer"].get("/api/v1/models").json()
-        assert body == {"models": [], "reachable": False}
+        assert body == {"models": [], "reachable": False, "details": []}
 
     def test_only_admins_list_users(self, gates):
         users = gates.admin.get("/api/v1/users").json()

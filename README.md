@@ -380,7 +380,7 @@ All paths start with `/api/v1`. `{agent}` is `/agents/{agent}?project=<project>`
 | `GET /revalidation/preview?project=` | `gate.read` | Production versions whose inputs differ now from their last gate. |
 | `GET /projects/{slug}/quota`, `PUT /admin/projects/{slug}/quota` | `agent.read` / admin | The daily limits of a project and its use today. |
 | `GET /suites`, `GET /suites/{name}` | signed in | Suite names, a parsed suite with its hash. |
-| `GET /system/status`, `GET /models` | signed in | Gateway, executor, run queue and the labs of the deployment (`installed`, `healthy`, compose profile); models of the gateway. |
+| `GET /system/status`, `GET /models` | signed in | Gateway, executor, run queue and the labs of the deployment (`installed`, `healthy`, compose profile); models of the gateway, each with its provider and `local`. |
 | `GET /admin/providers`, `PUT /admin/egress` | admin (`platform.admin`) | Providers of the gateway with the API key status (never the key) and the egress allowlist. A change of the allowlist goes to the gateway and to the audit log (`gateway.egress`). |
 | `GET, PUT /admin/prices` | admin (`platform.admin`) | Price per 1M input and output tokens of each provider. No price: 0, and no cost is shown. Audit: `provider.prices`. |
 | `GET /datasets`, `GET /datasets/sample?path=` | signed in | Dataset files with item count, sha256 and the suites that read them; the first rows of one file. |

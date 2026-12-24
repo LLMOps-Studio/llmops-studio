@@ -4,6 +4,7 @@ from .client import GatewayAdminClient
 from .errors import GatewayAdminError
 from .models import (
     EgressChange,
+    ModelPlace,
     PriceList,
     ProviderAccess,
     ProviderAccessChange,
@@ -17,6 +18,7 @@ __all__ = [
     "EgressChange",
     "GatewayAdminClient",
     "GatewayAdminError",
+    "ModelPlace",
     "PriceList",
     "ProviderAccess",
     "ProviderAccessChange",

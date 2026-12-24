@@ -16,13 +16,14 @@ from evenbeam.db.tables import (
     ProviderPriceRow,
     ProviderProjectRow,
 )
-from evenbeam.errors import ConflictError, ForbiddenError, NotFoundError
+from evenbeam.errors import ConflictError, ForbiddenError, NotFoundError, StudioError
 from evenbeam.projects import ProjectScope
 from evenbeam.runs import RunUsage
 
 from .client import GatewayAdminClient
 from .models import (
     EgressChange,
+    ModelPlace,
     PriceList,
     ProviderAccess,
     ProviderAccessChange,
@@ -48,7 +49,9 @@ class ProviderService:
         self.admin = admin
         self.gateway = gateway
         self._providers: dict[str, str] = {}
-        self._providers_at = 0.0
+        self._providers_at = float("-inf")
+        self._local: dict[str, bool] = {}
+        self._local_at = float("-inf")
         self._scope = ProjectScope(policy)
 
     async def report(self, principal: Principal) -> ProviderReport:
@@ -280,6 +283,30 @@ class ProviderService:
             total = (total or 0.0) + model.cost
         usage.cost = total
         return usage
+
+    async def places(self, models: list[str]) -> list[ModelPlace]:
+        """The provider of each model, and whether it is a local one."""
+        providers = await self._model_providers()
+        local = await self._local_providers()
+        return [
+            ModelPlace(
+                name=model,
+                provider=providers.get(model),
+                local=local.get(providers.get(model, "")),
+            )
+            for model in models
+        ]
+
+    async def _local_providers(self) -> dict[str, bool]:
+        """Provider -> runs on this installation; empty when not known."""
+        if time.monotonic() - self._local_at > self.PROVIDERS_TTL_S:
+            try:
+                report = await self.admin.providers()
+            except StudioError:
+                return self._local
+            self._local = {item.name: item.local for item in report.providers}
+            self._local_at = time.monotonic()
+        return self._local
 
     async def _model_providers(self) -> dict[str, str]:
         if time.monotonic() - self._providers_at > self.PROVIDERS_TTL_S:
