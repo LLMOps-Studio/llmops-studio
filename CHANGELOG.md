@@ -1,10 +1,5 @@
 # Changelog
 
-## Unreleased (1.1)
-
-### Added
-- `GET /models` gives `details`: the provider of each model, and whether it runs on this installation (`local`). A value that the gateway does not tell is `null`.
-
 ## 1.0.1 (2026-12-24)
 
 ### Added
@@ -13,6 +8,7 @@
 - Accounts: deactivate or activate a user (`PATCH /users/{username}`), a new password from an admin (`PUT /users/{username}/password`), your own password (`PUT /me/password`), and `python -m evenbeam.auth.reset <username>` for an admin who cannot sign in.
 - `POST /teams` takes `lead`, the first lead of the team.
 - `GET /gates` has the filters `trigger`, `verdict` and `agent`. `GET /gates` and `GET /runs` have `offset` and the header `X-Total-Count`.
+- `GET /models` gives `details`: the provider of each model, and whether it runs on this installation (`local`). A value that the gateway does not tell is `null`.
 
 ### Fixed
 - Nightly check: an unexpected error of one version is an ERROR entry in the report, and the other versions continue.
