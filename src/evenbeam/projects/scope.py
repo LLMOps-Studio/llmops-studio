@@ -188,6 +188,11 @@ class ProjectScope:
         if write and project.archived_at is not None:
             raise ConflictError(f"project '{project.slug}' is archived")
 
+    @staticmethod
+    def join_first(team: str) -> str:
+        """An admin knows every team, so the answer names the missing step."""
+        return f"you are not a member of team '{team}'; add yourself to it first"
+
     async def for_team(
         self,
         session: AsyncSession,
@@ -202,6 +207,8 @@ class ProjectScope:
             principal.user_id is None or team_slug in principal.roles
         )
         if not visible:
+            if team is not None and principal.is_admin:
+                raise ForbiddenError(self.join_first(team_slug))
             raise NotFoundError(f"team '{team_slug}' does not exist")
         if slug is not None:
             project = await self.find(session, principal, slug)

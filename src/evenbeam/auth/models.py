@@ -109,6 +109,23 @@ class UserRecord(BaseModel):
     is_active: bool
 
 
+class UserUpdate(BaseModel):
+    is_active: bool
+
+
+class PasswordReset(BaseModel):
+    """A new password that an admin gives to another user."""
+
+    password: str = Field(min_length=12, max_length=1024)
+
+
+class PasswordChange(BaseModel):
+    """A new password that the user sets."""
+
+    current: str = Field(min_length=1, max_length=1024)
+    password: str = Field(min_length=12, max_length=1024)
+
+
 class ApiKeyCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     expires_in_days: int | None = Field(default=90, ge=1, le=365)

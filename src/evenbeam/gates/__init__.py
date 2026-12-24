@@ -3,6 +3,7 @@
 from .changes import InputChanges
 from .models import (
     GateComparison,
+    GateFilter,
     GateRequest,
     GateRunRecord,
     GateSettings,
@@ -23,6 +24,7 @@ from .suites import SuiteCompiler, SuiteStore
 
 __all__ = [
     "GateComparison",
+    "GateFilter",
     "GateRequest",
     "GateRunRecord",
     "GateService",

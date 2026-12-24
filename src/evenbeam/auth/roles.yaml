@@ -19,6 +19,8 @@ roles:
     extends: viewer
     permissions:
       - gate.run
+      # Who can start a gate can stop one.
+      - run.stop
       # Plain notes on agents, versions, gate runs and dataset versions.
       - note.write
   engineer:
@@ -29,6 +31,7 @@ roles:
       - version.stage_candidate
       - gate.run
       - run.create
+      - run.stop
       # Datasets, corpora and prompts of the project.
       - asset.write
       - note.write
@@ -41,6 +44,8 @@ roles:
     permissions:
       - agent.update
       - team.members
+      # Set whether a rollback needs a gate.
+      - team.update
       # Add, change and remove the members of a project.
       - project.members
       # Mark the official version of a golden set.

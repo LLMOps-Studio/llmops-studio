@@ -68,7 +68,7 @@ class TestSystemAndUsers:
 
     def test_model_list_is_empty_without_a_gateway(self, gates):
         body = gates.users["viewer"].get("/api/v1/models").json()
-        assert body == {"models": [], "reachable": False}
+        assert body == {"models": [], "reachable": False, "details": []}
 
     def test_only_admins_list_users(self, gates):
         users = gates.admin.get("/api/v1/users").json()
@@ -152,3 +152,38 @@ class TestFleetPages:
         assert [e["agent"] for e in page.json()] == ["fleet-002", "fleet-003"]
         assert [e["ref"] for e in no_gate.json()] == ["support/triage@v1"]
         assert chat.json() == []
+
+
+class TestGateList:
+    def test_pages_and_filters(self, tmp_path):
+        """The header counts every match, not only the page."""
+        with GateStudio.open(tmp_path) as gates:
+            good, bad = gates.version("good"), gates.version("bad")
+            first = gates.gate(good)["id"]
+            second = gates.gate(bad)["id"]
+            third = gates.gate(good, force=True)["id"]
+
+            def listed(**params):
+                response = gates.users["viewer"].get("/api/v1/gates", params=params)
+                assert response.status_code == 200, response.text
+                ids = [gate["id"] for gate in response.json()]
+                return ids, response.headers["X-Total-Count"]
+
+            page = listed(limit=2)
+            rest = listed(limit=2, offset=2)
+            failed = listed(
+                verdict=gates.admin.get(f"/api/v1/gates/{second}").json()["verdict"]
+            )
+            by_agent = listed(agent="TRI")
+            no_agent = listed(agent="%")
+            nightly = listed(trigger="nightly")
+            runs = gates.admin.get(
+                "/api/v1/runs", params={"limit": 1, "offset": 1, "project": "support"}
+            )
+        assert page == ([third, second], "3")
+        assert rest == ([first], "3")
+        assert failed == ([second], "1")
+        assert by_agent[1] == "3"
+        assert no_agent == ([], "0")
+        assert nightly == ([], "0")
+        assert (len(runs.json()), runs.headers["X-Total-Count"]) == (1, "3")

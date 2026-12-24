@@ -1,5 +1,6 @@
 """Sign-in, sessions, API keys and team roles."""
 
+from .accounts import AccountService
 from .authenticator import Authenticator
 from .credentials import Passwords, Tokens
 from .models import (
@@ -8,12 +9,15 @@ from .models import (
     ApiKeyRecord,
     LoginRequest,
     MeResponse,
+    PasswordChange,
+    PasswordReset,
     Principal,
     ProjectRole,
     Role,
     SessionGrant,
     UserCreate,
     UserRecord,
+    UserUpdate,
 )
 from .policy import AccessPolicy
 from .service import AuthService
@@ -21,6 +25,7 @@ from .throttle import LoginThrottle
 
 __all__ = [
     "AccessPolicy",
+    "AccountService",
     "ApiKeyCreate",
     "ApiKeyCreated",
     "ApiKeyRecord",
@@ -29,6 +34,8 @@ __all__ = [
     "LoginRequest",
     "LoginThrottle",
     "MeResponse",
+    "PasswordChange",
+    "PasswordReset",
     "Passwords",
     "Principal",
     "ProjectRole",
@@ -37,4 +44,5 @@ __all__ = [
     "Tokens",
     "UserCreate",
     "UserRecord",
+    "UserUpdate",
 ]

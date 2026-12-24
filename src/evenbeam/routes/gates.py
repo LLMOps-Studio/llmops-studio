@@ -1,21 +1,26 @@
 """Gate runs and suites: ``/api/v1/.../gates``, ``/api/v1/gates``, ``/api/v1/suites``."""
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Query, Request, Response
 
 from evenbeam.agents import RegistryService
 from evenbeam.auth import Authenticator
 from evenbeam.gates import (
     GateComparison,
+    GateFilter,
     GateRequest,
     GateRunRecord,
     GateService,
     GateSettings,
     GateSettingsService,
     GateSettingsView,
+    GateTrigger,
     SuiteDetail,
 )
 
 from .project_address import ProjectAddress
+
+# The count of all matching entries, for the pages.
+TOTAL_HEADER = "X-Total-Count"
 
 AGENT = "/agents/{agent}"
 VERSION = AGENT + "/versions/{number}"
@@ -92,14 +97,27 @@ class GateRoutes:
     async def recent_gates(
         self,
         request: Request,
-        limit: int = Query(default=50, ge=1, le=200),
+        response: Response,
         project: str | None = None,
+        trigger: GateTrigger | None = None,
+        verdict: str | None = None,
+        agent: str | None = None,
+        offset: int = Query(default=0, ge=0),
+        limit: int = Query(default=50, ge=1, le=200),
     ) -> list[GateRunRecord]:
         """The newest gate runs of ``?project=``; without it, of every
-        project."""
-        return await self._service.recent(
-            await self._auth.principal(request), limit, project
+        project. ``trigger``, ``verdict`` (or ``running``) and ``agent`` (a
+        part of its slug) filter the runs; ``offset`` and ``limit`` give one
+        page, and the X-Total-Count header the count of all that match."""
+        page = await self._service.page(
+            await self._auth.principal(request),
+            project,
+            GateFilter(trigger=trigger, verdict=verdict, agent=agent),
+            offset,
+            limit,
         )
+        response.headers[TOTAL_HEADER] = str(page.total)
+        return page.gates
 
     async def compare(
         self, request: Request, a: int = Query(), b: int = Query()

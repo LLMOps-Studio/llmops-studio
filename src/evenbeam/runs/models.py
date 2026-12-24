@@ -48,6 +48,13 @@ class RunSummary(BaseModel):
     workflow_version: str | None = None
 
 
+class RunPage(BaseModel):
+    """One page of runs and the count of all that match."""
+
+    runs: list[RunSummary]
+    total: int
+
+
 class ModelUsage(BaseModel):
     """The tokens of one model in a run, and their cost."""
 

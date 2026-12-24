@@ -25,6 +25,8 @@ logger = logging.getLogger(__name__)
 class RunRunner:
     # The executor writes a heartbeat this often while a run executes.
     HEARTBEAT_S = 30.0
+    # The executor looks this often if a person stopped the run.
+    STOP_CHECK_S = 2.0
 
     def __init__(
         self, catalog: NodeCatalog, store: RunStore, broker: RunEventBroker
@@ -50,15 +52,18 @@ class RunRunner:
         result = None
         owned = True
         heartbeat = asyncio.create_task(self._heartbeat(run_id))
+        work = asyncio.create_task(self._execute(run_id))
+        watch = asyncio.create_task(self._watch(run_id, work))
         try:
-            record = await self._store.get(run_id)
-            executor = WorkflowExecutor(self._catalog, self._observer)
-            result = await executor.execute(
-                record.workflow, run_id=run_id, params=record.params
-            )
+            result = await work
             owned = await self._store.save_result(result)
             status = result.status
         except asyncio.CancelledError:
+            if work.cancelled() and not await self._store.is_running(run_id):
+                # ``stop`` wrote the end of the run and called the finishers.
+                owned = False
+                return RunStatus.STOPPED
+            work.cancel()
             await self._store.mark_failed(run_id, "cancelled: the executor stopped")
             raise
         except Exception as error:
@@ -67,16 +72,41 @@ class RunRunner:
                 run_id, f"{type(error).__name__}: {error}"
             )
         finally:
-            heartbeat.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await heartbeat
+            for task in (heartbeat, watch):
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
             if owned:
                 await self.finish(run_id, result, status)
             else:
-                logger.warning(
-                    "run %s was closed by the reaper; result dropped", run_id
-                )
+                logger.warning("run %s was stopped or closed before its end", run_id)
         return status
+
+    async def stop(self, run_id: str, message: str) -> bool:
+        """Stop a queued or running run. Its executor sees the new state and
+        cancels the model calls. False: the run had already ended."""
+        if not await self._store.mark_stopped(run_id, message):
+            return False
+        await self.finish(run_id, None, RunStatus.STOPPED)
+        return True
+
+    async def _execute(self, run_id: str) -> RunResult:
+        record = await self._store.get(run_id)
+        executor = WorkflowExecutor(self._catalog, self._observer)
+        return await executor.execute(
+            record.workflow, run_id=run_id, params=record.params
+        )
+
+    async def _watch(self, run_id: str, work: asyncio.Task[RunResult]) -> None:
+        """Cancel the work when the run is no longer running."""
+        while not work.done():
+            try:
+                if not await self._store.is_running(run_id):
+                    work.cancel()
+                    return
+            except Exception:
+                logger.warning("stop check of run %s failed", run_id, exc_info=True)
+            await asyncio.sleep(self.STOP_CHECK_S)
 
     async def recover(self, message: str) -> int:
         """Close runs that a stopped process left as running (inline)."""

@@ -1,5 +1,6 @@
 import shutil
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 from gate_setup import AGENT, GateStudio
 from sqlalchemy import update
@@ -8,6 +9,20 @@ from evenbeam.db.tables import GateRunRow
 
 NIGHTS = "/api/v1/revalidation/nights"
 PREVIEW = "/api/v1/revalidation/preview"
+
+
+class FailOnce:
+    """The first call fails with an error that the studio does not expect."""
+
+    def __init__(self, call) -> None:
+        self._call = call
+        self._failed = False
+
+    async def __call__(self, *args):
+        if not self._failed:
+            self._failed = True
+            raise KeyError("secret detail")
+        return await self._call(*args)
 
 
 class NightlyStudio:
@@ -107,6 +122,22 @@ class TestNight:
         entry = report["entries"][0]
         assert entry["outcome"] == "ran"
         assert entry["reason"].startswith("candidate.digest ")
+
+    def test_an_unexpected_error_does_not_stop_the_night(self, tmp_path, monkeypatch):
+        with GateStudio.open(tmp_path) as gates:
+            studio = NightlyStudio(gates, tmp_path)
+            service = gates.studio.revalidation
+            versions = gates.admin.portal.call(service._production)
+            monkeypatch.setattr(
+                service, "_production", AsyncMock(return_value=versions * 2)
+            )
+            check = FailOnce(gates.studio.gates.pending_changes)
+            monkeypatch.setattr(gates.studio.gates, "pending_changes", check)
+            report = studio.night()
+        assert (report["errors"], report["skipped"]) == (1, 1)
+        reasons = " ".join(entry["reason"] for entry in report["entries"])
+        assert "unexpected error (KeyError)" in reasons
+        assert "secret detail" not in reasons
 
 
 class TestReports:

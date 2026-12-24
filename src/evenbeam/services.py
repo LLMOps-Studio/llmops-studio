@@ -9,7 +9,13 @@ from evenbeam.assets import UploadStorage
 from evenbeam.assets.agent_datasets import AgentDatasetService
 from evenbeam.assets.service import AssetService
 from evenbeam.audit import AuditLog
-from evenbeam.auth import AccessPolicy, AuthService
+from evenbeam.auth import (
+    AccessPolicy,
+    AccountService,
+    AuthService,
+    LoginThrottle,
+    Passwords,
+)
 from evenbeam.catalog import DatasetCatalog, PromptCatalog
 from evenbeam.client.gateway import GatewayChatClient
 from evenbeam.client.lab_directory import LabDirectory
@@ -70,7 +76,9 @@ class StudioServices:
         )
         self.database = Database(self.config.database_url)
         self.audit = AuditLog(self.database)
-        self.auth = AuthService(self.database, self.audit)
+        passwords, throttle = Passwords(), LoginThrottle()
+        self.auth = AuthService(self.database, self.audit, passwords, throttle)
+        self.accounts = AccountService(self.database, passwords, throttle)
         self.policy = AccessPolicy.load()
         self.invites = InviteService(self.database, self.policy)
         self.projects = ProjectService(self.database, self.policy)
@@ -90,6 +98,7 @@ class StudioServices:
         self.runs = RunService(
             self.catalog, self.store, launcher, self.labs, self.policy, self.queue
         )
+        self.runs.runner = self.runner
         self.suites = SuiteStore(self.config.suites_dir, self.config.datasets_dir)
         self.gate_settings = GateSettingsService(
             self.database, self.policy, self.suites

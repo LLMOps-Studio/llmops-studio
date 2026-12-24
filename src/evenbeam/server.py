@@ -56,7 +56,7 @@ class StudioApp(StudioServices):
     """The parts of studio-core with the HTTP API on top."""
 
     TITLE = "Evenbeam API"
-    VERSION = "1.0.0"
+    VERSION = "1.0.1"
 
     def __init__(
         self,
@@ -94,8 +94,10 @@ class StudioApp(StudioServices):
 
         for routes in (
             SystemRoutes(self.system, self.providers, self.authenticator),
-            AuthRoutes(self.auth, self.authenticator, self.policy),
-            AdminRoutes(self.auth, self.audit, self.authenticator, self.policy),
+            AuthRoutes(self.auth, self.accounts, self.authenticator, self.policy),
+            AdminRoutes(
+                self.auth, self.accounts, self.audit, self.authenticator, self.policy
+            ),
             InviteRoutes(self.invites, self.auth, self.authenticator, self.policy),
             ProjectRoutes(self.projects, self.authenticator),
             AgentRoutes(self.registry, self.authenticator),

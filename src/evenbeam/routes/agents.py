@@ -14,6 +14,7 @@ from evenbeam.agents import (
     StageChange,
     TeamCreate,
     TeamRecord,
+    TeamUpdate,
     VersionCreated,
     VersionRecord,
     VersionSpec,
@@ -33,11 +34,14 @@ class AgentRoutes:
         self._auth = authenticator
         self._address = ProjectAddress(service, authenticator)
         self.router = APIRouter(prefix="/api/v1", tags=["agents"])
-        routes = [
+        teams = [
             ("/teams", self.create_team, "POST", TeamRecord, 201),
             ("/teams", self.list_teams, "GET", list[TeamRecord], 200),
+            (TEAM, self.update_team, "PATCH", TeamRecord, 200),
             (TEAM + "/members/{username}", self.set_member, "PUT", TeamRecord, 200),
             (TEAM + "/members/{username}", self.remove_member, "DELETE", None, 204),
+        ]
+        agents = [
             ("/agents", self.create_agent, "POST", AgentRecord, 201),
             ("/agents", self.list_agents, "GET", list[AgentRecord], 200),
             (AGENT, self.get_agent, "GET", AgentRecord, 200),
@@ -46,10 +50,10 @@ class AgentRoutes:
             (VERSION, self.get_version, "GET", VersionRecord, 200),
             (VERSION + "/stage", self.change_stage, "POST", VersionRecord, 200),
         ]
-        for path, endpoint, method, model, status in routes:
+        for path, endpoint, method, model, status in teams + agents:
             self._add(path, endpoint, method, model, status)
         # The old team addresses of the agent routes.
-        for path, endpoint, method, model, status in routes[4:]:
+        for path, endpoint, method, model, status in agents:
             self._add(TEAM + path, endpoint, method, model, status)
 
     def _add(self, path, endpoint, method, model, status) -> None:
@@ -64,6 +68,13 @@ class AgentRoutes:
 
     async def list_teams(self, request: Request) -> list[TeamRecord]:
         return await self._service.list_teams(await self._auth.principal(request))
+
+    async def update_team(
+        self, team: str, body: TeamUpdate, request: Request
+    ) -> TeamRecord:
+        return await self._service.update_team(
+            await self._auth.principal(request), team, body
+        )
 
     async def set_member(
         self, team: str, username: str, body: MemberSet, request: Request

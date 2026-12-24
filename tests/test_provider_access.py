@@ -18,6 +18,7 @@ class Platform:
 
     def __init__(self, admin: TestClient, studio) -> None:
         self.admin = admin
+        self.providers = studio.providers
         for slug in ("hr", "ops"):
             admin.post("/api/v1/projects", json={"slug": slug, "name": slug})
         studio.providers._providers = {"groq-fast": "groq", "llama3.2:3b": "ollama"}
@@ -92,3 +93,13 @@ class TestProviderAccess:
         listed = platform.admin.get("/api/v1/models", params={"project": "hr"})
         assert listed.json()["models"] == ["groq-fast", "llama3.2:3b"]
         assert len(platform.admin.get("/api/v1/models").json()["models"]) == 2
+
+    def test_model_list_tells_where_each_model_runs(self, platform):
+        platform.providers._local = {"groq": False}
+        platform.providers._local_at = float("inf")
+        body = platform.admin.get("/api/v1/models").json()
+        assert body["details"] == [
+            {"name": "groq-fast", "provider": "groq", "local": False},
+            # The gateway report has no "ollama": not known, not a guess.
+            {"name": "llama3.2:3b", "provider": "ollama", "local": None},
+        ]

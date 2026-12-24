@@ -24,6 +24,17 @@ class ProviderReport(BaseModel):
     providers: list[ProviderStatus]
 
 
+class ModelPlace(BaseModel):
+    """Where a model of the gateway runs."""
+
+    name: str
+    # None: the gateway does not tell it.
+    provider: str | None = None
+    # True: the model runs on a server of this installation, so no text
+    # leaves it. None: not known.
+    local: bool | None = None
+
+
 class EgressChange(BaseModel):
     """The hosts of remote providers that the gateway may reach. In
     local-only mode no remote host is reachable, whatever the list."""

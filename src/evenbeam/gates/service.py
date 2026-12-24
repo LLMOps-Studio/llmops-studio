@@ -3,7 +3,7 @@
 import logging
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from evenbeam.agents import RegistryService, Stage, VersionSpec
@@ -16,9 +16,10 @@ from evenbeam.db.tables import (
     AgentVersionRow,
     GateRunRow,
     ProjectRow,
+    RunRow,
     UserRow,
 )
-from evenbeam.engine import NodeRunStatus, RunResult
+from evenbeam.engine import NodeRunStatus, RunResult, RunStatus
 from evenbeam.errors import (
     ConflictError,
     InvalidInputError,
@@ -30,6 +31,8 @@ from evenbeam.runs import RunFinisher, RunRequest, RunRunner, RunService
 from .changes import InputChanges
 from .models import (
     GateComparison,
+    GateFilter,
+    GatePage,
     GateRequest,
     GateRunRecord,
     GateSummary,
@@ -59,6 +62,8 @@ class GateService(RunFinisher):
 
     # Verdict of a gate run whose workflow failed before the gate node.
     ERROR = "ERROR"
+    # A person stopped the run: no result, so an earlier verdict stays.
+    STOPPED = "STOPPED"
 
     def __init__(
         self,
@@ -187,7 +192,9 @@ class GateService(RunFinisher):
             )
             if row is None:
                 return  # an ordinary workflow run, not a gate
-            row.verdict = self.verdict_of(result)
+            run = await session.get(RunRow, run_id)
+            stopped = run is not None and run.status == RunStatus.STOPPED.value
+            row.verdict = self.STOPPED if stopped else self.verdict_of(result)
             summary = self._summarizer.summarize(result)
             row.summary = summary.model_dump(mode="json") if summary else None
             logger.info("gate run %s: %s", row.id, row.verdict)
@@ -217,36 +224,72 @@ class GateService(RunFinisher):
             )
             return [await self._record(session, row) for row in rows]
 
-    async def recent(
-        self, principal: Principal, limit: int, project: str | None = None
-    ) -> list[GateRunRecord]:
+    async def page(
+        self,
+        principal: Principal,
+        project: str | None,
+        wanted: GateFilter,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> GatePage:
         """The newest gate runs of one project, or of every project that
         the user can read."""
-        records: list[GateRunRecord] = []
         async with self._database.session() as session:
             ids = await self._scope.ids(session, principal, project)
-            rows = await session.stream_scalars(
+            query = (
                 select(GateRunRow)
                 .join(
                     AgentVersionRow, AgentVersionRow.id == GateRunRow.agent_version_id
                 )
                 .join(AgentRow, AgentRow.id == AgentVersionRow.agent_id)
-                .where(AgentRow.project_id.in_(ids))
-                .order_by(GateRunRow.created_at.desc(), GateRunRow.id.desc())
+                .where(
+                    AgentRow.project_id.in_(
+                        await self._readable(session, principal, ids)
+                    ),
+                    *self._conditions(wanted),
+                )
             )
-            async for row in rows:
-                if await self._readable(session, principal, row):
-                    records.append(await self._record(session, row))
-                    if len(records) == limit:
-                        break
-        return records
+            total = await session.scalar(
+                select(func.count()).select_from(query.subquery())
+            )
+            rows = await session.scalars(
+                query.order_by(GateRunRow.created_at.desc(), GateRunRow.id.desc())
+                .offset(offset)
+                .limit(limit)
+            )
+            gates = [await self._record(session, row) for row in rows.all()]
+        return GatePage(gates=gates, total=total or 0)
+
+    @staticmethod
+    def _conditions(wanted: GateFilter) -> list[ColumnElement[bool]]:
+        conditions: list[ColumnElement[bool]] = []
+        if wanted.trigger is not None:
+            conditions.append(GateRunRow.trigger == wanted.trigger.value)
+        if wanted.verdict == "running":
+            conditions.append(GateRunRow.verdict.is_(None))
+        elif wanted.verdict is not None:
+            conditions.append(GateRunRow.verdict == wanted.verdict)
+        if wanted.agent:
+            conditions.append(AgentRow.slug.icontains(wanted.agent, autoescape=True))
+        return conditions
 
     async def _readable(
-        self, session: AsyncSession, principal: Principal, row: GateRunRow
-    ) -> bool:
-        project = await self._project_of(session, row.agent_version_id)
-        team = await ProjectScope.team_of(session, project)
-        return self._scope.allows(principal, project, team, "gate.read")
+        self, session: AsyncSession, principal: Principal, ids: list[int]
+    ) -> list[int]:
+        """The projects of ``ids`` whose gates the user may read."""
+        projects = await session.scalars(
+            select(ProjectRow).where(ProjectRow.id.in_(ids))
+        )
+        return [
+            project.id
+            for project in projects.all()
+            if self._scope.allows(
+                principal,
+                project,
+                await ProjectScope.team_of(session, project),
+                "gate.read",
+            )
+        ]
 
     async def _require_read(
         self, session: AsyncSession, principal: Principal, row: GateRunRow
@@ -379,7 +422,7 @@ class GateService(RunFinisher):
                     GateRunRow.suite_hash == suite_hash,
                     GateRunRow.resolved_hash == resolved_hash,
                     GateRunRow.verdict.is_not(None),
-                    GateRunRow.verdict != self.ERROR,
+                    GateRunRow.verdict.not_in([self.ERROR, self.STOPPED]),
                 )
                 .order_by(GateRunRow.created_at.desc(), GateRunRow.id.desc())
                 .limit(1)
@@ -471,6 +514,8 @@ class GateService(RunFinisher):
                     GateRunRow.agent_version_id == version_id,
                     GateRunRow.suite.startswith(f"{name}@"),
                     GateRunRow.resolved.is_not(None),
+                    # A stopped gate did not check these inputs.
+                    func.coalesce(GateRunRow.verdict, "") != self.STOPPED,
                 )
                 .order_by(GateRunRow.created_at.desc(), GateRunRow.id.desc())
                 .limit(1)

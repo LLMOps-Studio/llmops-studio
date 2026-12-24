@@ -88,7 +88,7 @@ class RevalidationService:
             await session.flush()
             night_id = night.id
         for version in await self._production():
-            entry = await self._check(version)
+            entry = await self._check_safely(version)
             async with self._database.session() as session, session.begin():
                 session.add(
                     RevalidationRow(
@@ -109,6 +109,19 @@ class RevalidationService:
                 "nightly: %s %s (%s)", version.ref, entry.outcome.value, entry.reason
             )
         return await self._report(Principal.system(), night_id)
+
+    async def _check_safely(self, version: ProductionVersion) -> RevalidationEntry:
+        """An unexpected error of one version does not stop the night: the
+        other versions still get their check."""
+        try:
+            return await self._check(version)
+        except Exception as error:
+            logger.exception("nightly: %s was not checked", version.ref)
+            return self._entry(
+                version,
+                RevalidationOutcome.ERROR,
+                f"unexpected error ({type(error).__name__}): see the log of the worker",
+            )
 
     async def _check(self, version: ProductionVersion) -> RevalidationEntry:
         system = Principal.system()

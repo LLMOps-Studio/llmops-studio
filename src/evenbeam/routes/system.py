@@ -44,7 +44,8 @@ class SystemRoutes:
         ``project``: only the models of providers that it may use."""
         principal = await self._auth.principal(request)
         found = await self._service.models()
-        if project is None:
-            return found
-        allowed = await self._providers.models_in(principal, project, found.models)
-        return found.model_copy(update={"models": allowed})
+        names = found.models
+        if project is not None:
+            names = await self._providers.models_in(principal, project, names)
+        places = await self._providers.places(names)
+        return ModelList(models=names, reachable=found.reachable, details=places)

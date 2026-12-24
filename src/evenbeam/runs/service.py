@@ -13,7 +13,7 @@ from evenbeam.engine import (
     Workflow,
     WorkflowValidator,
 )
-from evenbeam.errors import InvalidInputError, InvalidWorkflowError
+from evenbeam.errors import ConflictError, InvalidInputError, InvalidWorkflowError
 from evenbeam.projects import ProjectScope
 from evenbeam.workflows import WorkflowStore
 
@@ -23,12 +23,13 @@ from .models import (
     QueuedRun,
     RunAccepted,
     RunComparison,
+    RunPage,
     RunRecord,
     RunRequest,
-    RunSummary,
     VersionSpecDraft,
 )
 from .queue import RunQueue
+from .runner import RunRunner
 from .spec_draft import VersionSpecDrafter
 from .store import RunStore
 from .usage import ProviderGuard, QuotaGuard, UsageMeter, UsagePricing
@@ -64,6 +65,8 @@ class RunService:
         self.labs = labs
         # None: tokens without provider and cost.
         self.pricing: UsagePricing | None = None
+        # Ends a run that a person stops.
+        self.runner: RunRunner | None = None
         # None: every project may use every provider (tests, dev).
         self.access: ProviderGuard | None = None
         # None: no daily limits (tests, dev).
@@ -220,6 +223,22 @@ class RunService:
         free. Returns the runs that started now."""
         return await self.queue.dispatch()
 
+    async def stop_run(self, principal: Principal, run_id: str) -> RunRecord:
+        """Stop a queued or running run. A gate run that is stopped has no
+        PASS or FAIL. Finished nodes keep their results."""
+        async with self._store.database.session() as session:
+            project = await self._store.project_of(session, run_id)
+            await self._scope.check(session, principal, project, "run.stop")
+            project_id = project.id
+        if self.runner is None or not await self.runner.stop(
+            run_id, f"stopped by {principal.username}"
+        ):
+            raise ConflictError(f"run '{run_id}' has already ended")
+        await AuditLog(self._store.database).record(
+            principal.user_id, "run.stop", f"run:{run_id}", project_id=project_id
+        )
+        return await self.get(run_id)
+
     async def queued(
         self, principal: Principal, project: str | None
     ) -> list[QueuedRun]:
@@ -256,8 +275,9 @@ class RunService:
         limit: int = 50,
         workflow_id: int | None = None,
         project_ids: list[int] | None = None,
-    ) -> list[RunSummary]:
-        return await self._store.list(limit, workflow_id, project_ids)
+        offset: int = 0,
+    ) -> RunPage:
+        return await self._store.list(limit, workflow_id, project_ids, offset)
 
     async def compare(self, a: str, b: str) -> RunComparison:
         return RunComparer().compare(await self._store.get(a), await self._store.get(b))

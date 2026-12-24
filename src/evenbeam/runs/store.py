@@ -24,7 +24,7 @@ from evenbeam.engine import (
 )
 from evenbeam.errors import RunNotFoundError
 
-from .models import NodeRunRecord, QueuedRunRow, RunRecord, RunSummary
+from .models import NodeRunRecord, QueuedRunRow, RunPage, RunRecord, RunSummary
 
 
 class RunStore:
@@ -76,6 +76,8 @@ class RunStore:
             return
         async with self._database.session() as session, session.begin():
             row = await self._node_row(session, event.run_id, event.node_id)
+            if row.status == NodeRunStatus.SKIPPED.value:
+                return  # a late event of a stopped run
             row.status = event.status
             if event.kind == "node_started":
                 row.started_at = event.at
@@ -128,6 +130,43 @@ class RunStore:
             run.finished_at = datetime.now(UTC)
             run.error = message
             return True
+
+    async def mark_stopped(self, run_id: str, message: str) -> bool:
+        """For a queued or running run that a person stops. False when the
+        run had already ended: nothing changes then."""
+        now = datetime.now(UTC)
+        async with self._database.session() as session, session.begin():
+            result = await session.execute(
+                update(RunRow)
+                .where(
+                    RunRow.id == run_id,
+                    RunRow.status.in_(
+                        [RunStatus.QUEUED.value, RunStatus.RUNNING.value]
+                    ),
+                )
+                .values(status=RunStatus.STOPPED.value, finished_at=now, error=message)
+                .returning(RunRow.id)
+            )
+            if result.scalar_one_or_none() is None:
+                return False
+            await session.execute(
+                update(NodeRunRow)
+                .where(
+                    NodeRunRow.run_id == run_id,
+                    NodeRunRow.status.in_(
+                        [NodeRunStatus.PENDING.value, NodeRunStatus.RUNNING.value]
+                    ),
+                )
+                .values(status=NodeRunStatus.SKIPPED.value, finished_at=now)
+            )
+            return True
+
+    async def is_running(self, run_id: str) -> bool:
+        async with self._database.session() as session:
+            status = await session.scalar(
+                select(RunRow.status).where(RunRow.id == run_id)
+            )
+            return status == RunStatus.RUNNING.value
 
     async def beat(self, run_id: str) -> None:
         async with self._database.session() as session, session.begin():
@@ -262,7 +301,8 @@ class RunStore:
         limit: int = 50,
         workflow_id: int | None = None,
         project_ids: list[int] | None = None,
-    ) -> list[RunSummary]:
+        offset: int = 0,
+    ) -> RunPage:
         """The newest runs; ``project_ids`` None: of every project."""
         async with self._database.session() as session:
             query = (
@@ -281,18 +321,26 @@ class RunStore:
                 .outerjoin(
                     WorkflowRow, WorkflowRow.id == WorkflowVersionRow.workflow_id
                 )
-                .order_by(RunRow.created_at.desc())
-                .limit(limit)
             )
             if workflow_id is not None:
                 query = query.where(WorkflowRow.id == workflow_id)
             if project_ids is not None:
                 query = query.where(RunRow.project_id.in_(project_ids))
-            rows = await session.execute(query)
-            return [
+            total = await session.scalar(
+                select(func.count()).select_from(
+                    query.with_only_columns(RunRow.id).subquery()
+                )
+            )
+            rows = await session.execute(
+                query.order_by(RunRow.created_at.desc(), RunRow.id)
+                .offset(offset)
+                .limit(limit)
+            )
+            runs = [
                 self._summary(row, number, saved_id, saved_name, project)
                 for row, number, saved_id, saved_name, project in rows.tuples()
             ]
+            return RunPage(runs=runs, total=total or 0)
 
     async def workflow_project(self, version_id: int) -> str | None:
         """The project slug of a saved workflow version."""

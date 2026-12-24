@@ -1,6 +1,6 @@
 """Workflow runs: ``/api/v1/runs``."""
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
 from evenbeam.auth import Authenticator
@@ -52,6 +52,9 @@ class RunRoutes:
             "/{run_id}", self.get_run, methods=["GET"], response_model=RunRecord
         )
         self.router.add_api_route(
+            "/{run_id}/stop", self.stop_run, methods=["POST"], response_model=RunRecord
+        )
+        self.router.add_api_route(
             "/{run_id}/version-spec",
             self.version_spec,
             methods=["GET"],
@@ -78,15 +81,20 @@ class RunRoutes:
     async def list_runs(
         self,
         request: Request,
+        response: Response,
         limit: int = Query(default=50, ge=1, le=500),
+        offset: int = Query(default=0, ge=0),
         workflow_id: int | None = None,
         project: str | None = None,
     ) -> list[RunSummary]:
         """The newest runs of ``?project=`` (without it, of every project);
-        with ``workflow_id``, only the runs of that saved workflow."""
+        with ``workflow_id``, only the runs of that saved workflow. The
+        X-Total-Count header has the count of all that match."""
         principal = await self._auth.principal(request)
         ids = await self._service.project_ids(principal, project)
-        return await self._service.list(limit, workflow_id, ids)
+        page = await self._service.list(limit, workflow_id, ids, offset)
+        response.headers["X-Total-Count"] = str(page.total)
+        return page.runs
 
     async def queue(
         self, request: Request, project: str | None = None
@@ -106,6 +114,10 @@ class RunRoutes:
     async def get_run(self, run_id: str, request: Request) -> RunRecord:
         await self._readable(request, run_id)
         return await self._service.get(run_id)
+
+    async def stop_run(self, run_id: str, request: Request) -> RunRecord:
+        """Stop a queued or running run; 409 when it has already ended."""
+        return await self._service.stop_run(await self._auth.principal(request), run_id)
 
     async def version_spec(self, run_id: str, request: Request) -> VersionSpecDraft:
         """An agent version spec from the model, prompt and RAG nodes of a run;
