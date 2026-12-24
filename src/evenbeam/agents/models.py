@@ -34,11 +34,20 @@ class Stage(str, Enum):
 class TeamCreate(BaseModel):
     slug: str = Field(pattern=SLUG)
     name: str = Field(min_length=1, max_length=200)
+    lead: str | None = Field(
+        default=None, description="Username of the first lead; none: no member"
+    )
+
+
+class TeamUpdate(BaseModel):
+    rollback_needs_gate: bool
 
 
 class TeamRecord(BaseModel):
     slug: str
     name: str
+    # True: a rollback to an earlier production version needs a PASS too.
+    rollback_needs_gate: bool
     members: dict[str, Role]
 
 
@@ -144,6 +153,8 @@ class VersionRecord(BaseModel):
     created_at: datetime
     last_gate: str | None
     decision: Decision | None = None
+    # A retired version that was in production before.
+    can_roll_back: bool = False
 
 
 class VersionCreated(VersionRecord):
@@ -153,5 +164,5 @@ class VersionCreated(VersionRecord):
 
 class StageChange(BaseModel):
     stage: Stage
-    # Required for an admin override of the gate rule.
+    # Required for a rollback and for an admin override of the gate rule.
     reason: str = Field(default="", max_length=2000)

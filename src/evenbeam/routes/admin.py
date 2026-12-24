@@ -5,10 +5,13 @@ from fastapi import APIRouter, Query, Request
 from evenbeam.audit import AuditEntry, AuditLog
 from evenbeam.auth import (
     AccessPolicy,
+    AccountService,
     Authenticator,
     AuthService,
+    PasswordReset,
     UserCreate,
     UserRecord,
+    UserUpdate,
 )
 
 
@@ -16,11 +19,13 @@ class AdminRoutes:
     def __init__(
         self,
         service: AuthService,
+        accounts: AccountService,
         audit: AuditLog,
         authenticator: Authenticator,
         policy: AccessPolicy,
     ) -> None:
         self._service = service
+        self._accounts = accounts
         self._audit = audit
         self._auth = authenticator
         self._policy = policy
@@ -36,6 +41,18 @@ class AdminRoutes:
             status_code=201,
         )
         self.router.add_api_route(
+            "/users/{username}",
+            self.update_user,
+            methods=["PATCH"],
+            response_model=UserRecord,
+        )
+        self.router.add_api_route(
+            "/users/{username}/password",
+            self.reset_password,
+            methods=["PUT"],
+            status_code=204,
+        )
+        self.router.add_api_route(
             "/audit", self.list_audit, methods=["GET"], response_model=list[AuditEntry]
         )
 
@@ -47,6 +64,23 @@ class AdminRoutes:
         principal = await self._auth.principal(request)
         self._policy.require(principal, "user.manage")
         return await self._service.create_user(body, principal.user_id)
+
+    async def update_user(
+        self, username: str, body: UserUpdate, request: Request
+    ) -> UserRecord:
+        """Deactivate or activate a user. Deactivation ends the sessions and
+        revokes the API keys of the user."""
+        principal = await self._auth.principal(request)
+        self._policy.require(principal, "user.manage")
+        return await self._accounts.set_active(principal, username, body.is_active)
+
+    async def reset_password(
+        self, username: str, body: PasswordReset, request: Request
+    ) -> None:
+        """A new password for another user. The sessions of the user end."""
+        principal = await self._auth.principal(request)
+        self._policy.require(principal, "user.manage")
+        await self._accounts.reset_password(principal, username, body.password)
 
     async def list_audit(
         self,

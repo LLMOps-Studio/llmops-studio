@@ -222,3 +222,101 @@ class TestStages:
         assert self.stage(clients["alice"], 1, "production").status_code == 409
         assert self.stage(clients["alice"], 1, "retired").status_code == 200
         assert self.stage(bob, 1, "candidate").status_code == 409
+
+
+class TestRollback:
+    TEAM = "/api/v1/teams/support"
+
+    @staticmethod
+    def stage(client, number, stage, reason=""):
+        return client.post(
+            f"{AGENT}/versions/{number}/stage", json={"stage": stage, "reason": reason}
+        )
+
+    @pytest.fixture
+    def released(self, team):
+        """v1 was in production, v2 is in production, v3 is retired from dev."""
+        clients, studio = team
+        bob, alice, portal = clients["bob"], clients["alice"], clients["admin"].portal
+        for number, model in ((1, "a"), (2, "b"), (3, "c")):
+            bob.post(AGENT + "/versions", json={**SPEC, "model": model})
+            if number < 3:
+                self.stage(bob, number, "candidate")
+                portal.call(GateFixture.record, studio, number, "PASS")
+                self.stage(alice, number, "production")
+        self.stage(alice, 3, "retired")
+        return clients, studio
+
+    def test_a_lead_rolls_back_without_a_gate(self, released):
+        clients, studio = released
+        bob, alice = clients["bob"], clients["alice"]
+        # The last gate of v1 is a FAIL: a rollback does not ask for a PASS.
+        clients["admin"].portal.call(GateFixture.record, studio, 1, "FAIL")
+        flags = {
+            v["number"]: v["can_roll_back"] for v in bob.get(AGENT + "/versions").json()
+        }
+        assert flags == {1: True, 2: False, 3: False}
+
+        assert self.stage(bob, 1, "production", "v2 is slow").status_code == 403
+        assert self.stage(alice, 1, "production").status_code == 409
+        done = self.stage(alice, 1, "production", "v2 is slow")
+        assert done.status_code == 200
+        assert done.json()["decision"]["reason"] == "v2 is slow"
+        assert bob.get(AGENT).json()["production"] == 1
+
+        # v2 can come back in the same way.
+        previous = bob.get(AGENT + "/versions/2").json()
+        assert previous["stage"] == "retired" and previous["can_roll_back"]
+        assert previous["decision"]["reason"] == "rolled back to v1"
+
+    def test_the_rollback_is_in_the_audit_log(self, released):
+        clients, _ = released
+        self.stage(clients["alice"], 1, "production", "v2 is slow")
+        entry = clients["admin"].get("/api/v1/audit?action=version.rollback").json()[0]
+        assert entry["target"] == "version:support/refund-bot@v1"
+        assert entry["reason"] == "v2 is slow"
+
+    def test_a_version_that_was_never_live_is_409(self, released):
+        clients, _ = released
+        blocked = self.stage(clients["alice"], 3, "production", "try it")
+        assert blocked.status_code == 409
+        assert "never in production" in blocked.json()["error"]["message"]
+
+    def test_the_team_lead_can_ask_for_a_gate(self, released):
+        clients, studio = released
+        bob, alice, admin = clients["bob"], clients["alice"], clients["admin"]
+        body = {"rollback_needs_gate": True}
+        assert bob.patch(self.TEAM, json=body).status_code == 403
+        changed = alice.patch(self.TEAM, json=body)
+        assert changed.status_code == 200
+        assert changed.json()["rollback_needs_gate"] is True
+        assert admin.get("/api/v1/audit?action=team.update").json()[0]["detail"] == body
+
+        admin.portal.call(GateFixture.record, studio, 1, "FAIL")
+        assert self.stage(alice, 1, "production", "v2 is slow").status_code == 403
+        admin.portal.call(GateFixture.record, studio, 1, "PASS")
+        assert self.stage(alice, 1, "production", "v2 is slow").status_code == 200
+
+
+class TestAdminTeams:
+    def test_the_creator_can_be_the_first_lead(self, tmp_path):
+        with StudioTestClient.admin(tmp_path) as (admin, _):
+            body = {"slug": "web", "name": "Web", "lead": "admin"}
+            made = admin.post("/api/v1/teams", json=body)
+            assert made.json()["members"] == {"admin": "lead"}
+            project = {"slug": "shop", "name": "Shop", "team": "web"}
+            assert admin.post("/api/v1/projects", json=project).status_code == 201
+
+            body = {"slug": "app", "name": "App", "lead": "nobody"}
+            assert admin.post("/api/v1/teams", json=body).status_code == 404
+            assert "app" not in admin.get("/api/v1/teams").text
+
+    def test_an_admin_outside_the_team_gets_the_missing_step(self, tmp_path):
+        with StudioTestClient.admin(tmp_path) as (admin, _):
+            admin.post("/api/v1/teams", json={"slug": "web", "name": "Web"})
+            project = {"slug": "shop", "name": "Shop", "team": "web"}
+            blocked = admin.post("/api/v1/projects", json=project)
+            assert blocked.status_code == 403
+            assert "add yourself" in blocked.json()["error"]["message"]
+            missing = {**project, "team": "nope"}
+            assert admin.post("/api/v1/projects", json=missing).status_code == 404

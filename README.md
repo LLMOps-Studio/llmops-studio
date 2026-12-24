@@ -111,6 +111,8 @@ uvicorn evenbeam.app:app --reload --port 8000
 
 Too many failed sign-ins from one address or for one user name cause a temporary block.
 
+**Accounts.** An admin can deactivate a user: the sessions end and the API keys stop for good. An admin can also set a new password for a user. If no admin can sign in, run `python -m evenbeam.auth.reset <username>` in the studio-core container; it reads the password from the standard input.
+
 **Sign-up with an invite link.** A team lead or an admin makes a link on the Teams page (`POST /api/v1/teams/{team}/invites`). The link has a team role, an optional project and project role, an expiry (1 to 30 days) and a limit of sign-ups (1 to 500). Share one link with the whole team. Each person opens `/join/<token>`, picks a username and a password and joins with the roles of the link. The server keeps only a hash of the token. A lead can revoke a link at any time. The audit log records `invite.create`, `invite.revoke` and `invite.accept`.
 
 A team role gives access to the team. A project role gives access to one team project. A team lead is a lead in every project of the team. A role includes the permissions of the roles above it in the table.
@@ -118,7 +120,7 @@ A team role gives access to the team. A project role gives access to one team pr
 | Project role | Permissions |
 |---|---|
 | `viewer` | Read the agents, versions, gates, runs, datasets, prompts and notes of the project. |
-| `reviewer` | `viewer`, and: start gates, write notes. A reviewer cannot change agents, versions or datasets. |
+| `reviewer` | `viewer`, and: start and stop gates, write notes. A reviewer cannot change agents, versions or datasets. |
 | `engineer` | `reviewer`, and: make agents, versions, datasets, prompts, workflows and team projects, move a version to `candidate`, start runs, use the labs. |
 | `lead` | `engineer`, and: promote to `production`, retire versions, mark the official golden set, add and remove project members. |
 | Platform admin | Users, teams, providers, the audit log, gate overrides. An admin sees a team project only as a member of the team. |
@@ -182,11 +184,14 @@ stateDiagram-v2
   candidate --> production: lead, last gate PASS
   candidate --> dev: engineer
   production --> retired: lead, or a new production version
+  retired --> production: lead, roll back with a note
   dev --> retired
   candidate --> retired
 ```
 
 When a version goes to `production`, the earlier production version goes to `retired`. An admin can promote without a `PASS` (the field `reason` is necessary). The audit log records the action `version.gate_override`.
+
+**Roll back.** A lead can put a retired version that was in production before back to production. The field `reason` is necessary; a new gate is not. A lead can set the team rule `rollback_needs_gate`: then the last gate of the version must be `PASS`.
 
 ## Release gates
 
@@ -230,7 +235,8 @@ The studio compiles a suite into a normal workflow and runs it. The gate node of
 | `PASS` | All checks pass. |
 | `FAIL` | One or more checks fail, or the version is significantly worse than the baseline. |
 | `NOT_ENOUGH_DATA` | The sample is too small for the checks to decide. |
-| `ERROR` | The run stopped before the gate node. |
+| `ERROR` | The run stopped with an error before the gate node. |
+| `STOPPED` | A user stopped the gate. An earlier verdict of the version stays. |
 
 The suite hash includes the bytes of the dataset. Thus a change to the data runs the gate again.
 
@@ -355,15 +361,17 @@ All paths start with `/api/v1`. `{agent}` is `/agents/{agent}?project=<project>`
 | `GET /me` | signed in | The user, the teams and the permissions. |
 | `GET, POST /me/api-keys`, `DELETE /me/api-keys/{prefix}` | signed in | API keys of the user. |
 | `GET, POST /users`, `GET /audit` | admin | Users, audit log. |
+| `PATCH /users/{username}`, `PUT /users/{username}/password` | admin | Deactivate or activate a user; set a new password for a user. |
+| `PUT /me/password` | signed in | Change your own password. The other sessions end. |
 | `GET, POST /teams/{team}/invites`, `DELETE /teams/{team}/invites/{prefix}` | `team.members` | Invite links of a team. The token is in the `POST` answer only. |
 | `GET /invites/{token}`, `POST /invites/{token}/accept` | | The team and the roles of a link; sign up and sign in. |
-| `GET, POST /teams` | `team.read` / admin | Teams. |
+| `GET, POST /teams`, `PATCH /teams/{team}` | `team.read` / admin / lead | Teams. `POST` can name the first `lead`. `PATCH` sets `rollback_needs_gate`. |
 | `PUT, DELETE /teams/{team}/members/{username}` | `team.members` | Team members and roles. |
 | `GET, POST /projects`, `GET, PATCH /projects/{slug}` | signed in / `project.write` | Projects that you see, with counts of agents, datasets, corpora, prompts and workflows. `PATCH` renames or archives. |
 | `GET, POST /agents`, `GET {agent}` | `agent.read` / `agent.create` | Agents. |
 | `GET, POST {agent}/versions`, `GET {version}` | `version.read` / `version.create` | Versions. A spec can refer to a saved prompt version (`prompt_ref`), a corpus version (`corpus_ref`, sha256 or name), RAG settings (`rag`) and a judge model (`judge`). Empty fields do not change the content hash. A version shows its latest stage decision with the note and the admin override mark. |
 | `POST {version}/stage` | by stage | Stage change. |
-| `GET, POST {version}/gates`, `GET /gates`, `GET /gates/{id}` | `gate.read` / `gate.run` | Gate runs with their rates, latency and checks. |
+| `GET, POST {version}/gates`, `GET /gates`, `GET /gates/{id}` | `gate.read` / `gate.run` | Gate runs with their rates, latency and checks. `GET /gates` has the filters `trigger`, `verdict` (`running`: no verdict yet) and `agent`, `offset`, `limit`, and the header `X-Total-Count`. |
 | `GET /gates/{id}` usage | `gate.read` | A gate run also gives `usage`: the tokens of each model of its run and their cost, and the latency with time to first token (TTFT) and tokens per second. |
 | `GET /gates/compare?a=&b=` | `gate.read` | Two gate runs: the spec fields that differ and the results side by side. A warning when the suites differ. |
 | `GET /fleet` | `agent.read` | Production and candidate versions with their latest gate. Filters: `agent_type`, `verdict` (`none`: no gate), `offset`, `limit` (at most 500). The header `X-Total-Count` gives the number of all matching versions. |
@@ -395,6 +403,7 @@ All paths start with `/api/v1`. `{agent}` is `/agents/{agent}?project=<project>`
 | `GET /runs/compare?a=&b=` | `run.read` | Two runs side by side: config differences of the nodes with the same id, rates with interval and n, latency p50/p95 with n, TTFT p50/p95 and tokens per second, gate verdicts and lab numbers. |
 | `GET, POST /workflows`, `GET /workflows/{id}` | signed in / `run.create` | Saved Studio workflows with their versions. |
 | `POST /workflows/{id}/versions`, `GET /workflows/{id}/versions/{n}` | `run.create` / signed in | A new version (the same workflow gives the existing one; node positions alone do not make a version); one version with its YAML and layout. |
+| `POST /runs/{id}/stop` | `run.stop` | Stop a queued or running run. 409 when it has ended. |
 | `GET /runs/{id}/events` | `run.read` | Server-sent events of a run. |
 | `GET /nodes`, `POST /workflows/validate` | signed in | Node catalog, workflow check. |
 | `GET /health`, `GET /metrics` (no prefix) | | Liveness, Prometheus metrics. |

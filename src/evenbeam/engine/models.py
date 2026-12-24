@@ -146,6 +146,8 @@ class RunStatus(str, Enum):
     RUNNING = "running"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
+    # A person stopped it; its results are not complete.
+    STOPPED = "stopped"
 
 
 class RunContext(BaseModel):

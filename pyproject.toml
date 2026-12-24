@@ -1,6 +1,6 @@
 [project]
 name = "evenbeam"
-version = "1.0.0"
+version = "1.0.1"
 description = "Evenbeam: open-source platform to build, evaluate and safely ship LLM agents. The control plane: projects, agent registry and release gates."
 license = "Apache-2.0"
 requires-python = ">=3.11"

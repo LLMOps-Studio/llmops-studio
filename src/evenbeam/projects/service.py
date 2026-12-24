@@ -70,10 +70,13 @@ class ProjectService:
         async with self._database.session() as session, session.begin():
             team_id = None
             if body.team is not None:
+                roles = principal.roles
                 team = await session.scalar(
                     select(TeamRow).where(TeamRow.slug == body.team)
                 )
-                if team is None or body.team not in principal.roles:
+                if team is not None and principal.is_admin and body.team not in roles:
+                    raise ForbiddenError(ProjectScope.join_first(body.team))
+                if team is None or body.team not in roles:
                     raise NotFoundError(f"team '{body.team}' does not exist")
                 if not self._policy.allows(principal, self.WRITE, body.team):
                     raise ForbiddenError(

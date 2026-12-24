@@ -226,6 +226,23 @@ class InputChange(BaseModel):
     after: str | None
 
 
+class GateFilter(BaseModel):
+    """Which gate runs a list shows; None: every value."""
+
+    trigger: GateTrigger | None = None
+    # PASS, FAIL, ERROR, STOPPED or "running" (no verdict yet).
+    verdict: str | None = None
+    # A part of the agent slug.
+    agent: str | None = None
+
+
+class GatePage(BaseModel):
+    """One page of gate runs and the count of all that match."""
+
+    gates: list["GateRunRecord"]
+    total: int
+
+
 class GateRunRecord(BaseModel):
     id: int
     version: str

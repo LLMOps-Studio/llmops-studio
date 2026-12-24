@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.1 (2026-12-24)
+
+### Added
+- `POST /api/v1/runs/{run_id}/stop` stops a queued or running run (permission `run.stop`, engineer and reviewer roles and above). The run gets the status `stopped`. A gate gets the verdict `STOPPED`, which does not replace an earlier verdict.
+- Roll back: a retired version that was in production before goes back to production with a note and without a new gate. `PATCH /teams/{team}` with `rollback_needs_gate` makes the gate necessary. Migration 0015.
+- Accounts: deactivate or activate a user (`PATCH /users/{username}`), a new password from an admin (`PUT /users/{username}/password`), your own password (`PUT /me/password`), and `python -m evenbeam.auth.reset <username>` for an admin who cannot sign in.
+- `POST /teams` takes `lead`, the first lead of the team.
+- `GET /gates` has the filters `trigger`, `verdict` and `agent`. `GET /gates` and `GET /runs` have `offset` and the header `X-Total-Count`.
+
+### Fixed
+- Nightly check: an unexpected error of one version is an ERROR entry in the report, and the other versions continue.
+- An admin outside a team gets the same 403 for an agent that exists and for one that does not.
+
 ## 1.0.0 (2026-12-22)
 
 ### Changed

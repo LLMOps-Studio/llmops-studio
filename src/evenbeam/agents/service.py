@@ -44,6 +44,7 @@ from .models import (
     StageChange,
     TeamCreate,
     TeamRecord,
+    TeamUpdate,
     VersionCreated,
     VersionRecord,
     VersionSpec,
@@ -51,12 +52,14 @@ from .models import (
 
 
 class RegistryService:
-    # Allowed stage changes. Any stage except retired may go to retired.
+    # Allowed stage changes. Any stage except retired may go to retired. A
+    # retired version goes back to production only when it was there before
+    # (a rollback).
     TRANSITIONS: ClassVar[dict[Stage, frozenset[Stage]]] = {
         Stage.DEV: frozenset({Stage.CANDIDATE, Stage.RETIRED}),
         Stage.CANDIDATE: frozenset({Stage.PRODUCTION, Stage.DEV, Stage.RETIRED}),
         Stage.PRODUCTION: frozenset({Stage.RETIRED}),
-        Stage.RETIRED: frozenset(),
+        Stage.RETIRED: frozenset({Stage.PRODUCTION}),
     }
     PERMISSION: ClassVar[dict[Stage, str]] = {
         Stage.DEV: "version.stage_candidate",
@@ -64,6 +67,13 @@ class RegistryService:
         Stage.PRODUCTION: "version.promote",
         Stage.RETIRED: "version.retire",
     }
+
+    # Audit actions of a stage change; the latest one is the decision.
+    STAGE_ACTIONS: ClassVar[tuple[str, ...]] = (
+        "version.stage",
+        "version.gate_override",
+        "version.rollback",
+    )
 
     def __init__(self, database: Database, policy: AccessPolicy) -> None:
         self._database = database
@@ -91,8 +101,39 @@ class RegistryService:
                     created_at=self._now(),
                 )
             )
-            AuditLog.add(session, principal.user_id, "team.create", f"team:{body.slug}")
-        return TeamRecord(slug=body.slug, name=body.name, members={})
+            if body.lead is not None:
+                user = await self.find_user(session, body.lead)
+                session.add(
+                    MembershipRow(
+                        team_id=team.id, user_id=user.id, role=Role.LEAD.value
+                    )
+                )
+            AuditLog.add(
+                session,
+                principal.user_id,
+                "team.create",
+                f"team:{body.slug}",
+                detail={"lead": body.lead} if body.lead else {},
+            )
+            await session.flush()
+            return await self._team_record(session, team)
+
+    async def update_team(
+        self, principal: Principal, team_slug: str, body: TeamUpdate
+    ) -> TeamRecord:
+        self._policy.require(principal, "team.update", team_slug)
+        async with self._database.session() as session, session.begin():
+            team = await self.find_team(session, team_slug)
+            if team.rollback_needs_gate != body.rollback_needs_gate:
+                team.rollback_needs_gate = body.rollback_needs_gate
+                AuditLog.add(
+                    session,
+                    principal.user_id,
+                    "team.update",
+                    f"team:{team_slug}",
+                    detail=body.model_dump(),
+                )
+            return await self._team_record(session, team)
 
     async def list_teams(self, principal: Principal) -> list[TeamRecord]:
         async with self._database.session() as session:
@@ -378,17 +419,35 @@ class RegistryService:
                 raise ConflictError(
                     f"{ref}: {current.value} cannot change to {change.stage.value}"
                 )
-            override = False
+            action = "version.stage"
             if change.stage is Stage.PRODUCTION:
-                override = await self._check_gate(
-                    session, principal, version, ref, change
+                rollback = current is Stage.RETIRED
+                if rollback:
+                    action = "version.rollback"
+                    await self._check_rollback(session, ref, change)
+                needs_gate = not rollback or await self._rollback_needs_gate(
+                    session, row
                 )
-                await self._retire_production(session, principal, agent, row.slug)
+                if needs_gate and await self._check_gate(
+                    session, principal, version, ref, change
+                ):
+                    action = "version.gate_override"
+                await self._retire_production(
+                    session,
+                    principal,
+                    agent,
+                    row.slug,
+                    (
+                        f"rolled back to v{number}"
+                        if rollback
+                        else "replaced by a new production version"
+                    ),
+                )
             version.stage = change.stage.value
             AuditLog.add(
                 session,
                 principal.user_id,
-                "version.gate_override" if override else "version.stage",
+                action,
                 f"version:{ref}",
                 reason=change.reason,
                 detail={"from": current.value, "to": change.stage.value},
@@ -447,7 +506,7 @@ class RegistryService:
             select(AuditRow)
             .where(
                 AuditRow.target == f"version:{ref}",
-                AuditRow.action.in_(("version.stage", "version.gate_override")),
+                AuditRow.action.in_(RegistryService.STAGE_ACTIONS),
             )
             .order_by(AuditRow.at.desc(), AuditRow.id.desc())
             .limit(1)
@@ -466,6 +525,34 @@ class RegistryService:
     @staticmethod
     def ref(project: str, agent: str, number: int) -> str:
         return f"{project}/{agent}@v{number}"
+
+    @classmethod
+    async def _was_production(cls, session: AsyncSession, ref: str) -> bool:
+        details = await session.scalars(
+            select(AuditRow.detail).where(
+                AuditRow.target == f"version:{ref}",
+                AuditRow.action.in_(cls.STAGE_ACTIONS),
+            )
+        )
+        return any(detail["to"] == Stage.PRODUCTION.value for detail in details)
+
+    async def _check_rollback(
+        self, session: AsyncSession, ref: str, change: StageChange
+    ) -> None:
+        if not await self._was_production(session, ref):
+            raise ConflictError(
+                f"{ref}: was never in production; a rollback needs a version that was"
+            )
+        if not change.reason.strip():
+            raise ConflictError(f"{ref}: a rollback needs a reason")
+
+    @staticmethod
+    async def _rollback_needs_gate(session: AsyncSession, project: ProjectRow) -> bool:
+        """The choice of the team lead; a personal project needs no gate."""
+        if project.team_id is None:
+            return False
+        team = await session.get(TeamRow, project.team_id)
+        return team is not None and team.rollback_needs_gate
 
     async def _check_gate(
         self,
@@ -495,6 +582,7 @@ class RegistryService:
         principal: Principal,
         agent: AgentRow,
         project_slug: str,
+        reason: str,
     ) -> None:
         current = await session.scalars(
             select(AgentVersionRow).where(
@@ -509,7 +597,7 @@ class RegistryService:
                 principal.user_id,
                 "version.stage",
                 f"version:{self.ref(project_slug, agent.slug, previous.number)}",
-                reason="replaced by a new production version",
+                reason=reason,
                 detail={"from": "production", "to": "retired"},
                 project_id=agent.project_id,
             )
@@ -521,6 +609,8 @@ class RegistryService:
             .where(
                 GateRunRow.agent_version_id == version_id,
                 GateRunRow.verdict.is_not(None),
+                # A stopped gate says nothing about the version.
+                GateRunRow.verdict != "STOPPED",
             )
             .order_by(GateRunRow.created_at.desc(), GateRunRow.id.desc())
             .limit(1)
@@ -575,7 +665,10 @@ class RegistryService:
             .order_by(UserRow.username)
         )
         return TeamRecord(
-            slug=team.slug, name=team.name, members=dict(members.tuples().all())
+            slug=team.slug,
+            name=team.name,
+            rollback_needs_gate=team.rollback_needs_gate,
+            members=dict(members.tuples().all()),
         )
 
     @staticmethod
@@ -623,6 +716,10 @@ class RegistryService:
             created_at=row.created_at,
             last_gate=await self.last_gate(session, row.id),
             decision=await self._decision(session, ref),
+            can_roll_back=(
+                row.stage == Stage.RETIRED.value
+                and await self._was_production(session, ref)
+            ),
         )
 
     @staticmethod

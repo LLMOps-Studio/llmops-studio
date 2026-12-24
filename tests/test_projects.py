@@ -109,7 +109,6 @@ class TestVisibility:
             "/api/v1/agents/bot?project=support",
             "/api/v1/agents/bot/versions?project=support",
             "/api/v1/agents/bot/gate-settings?project=support",
-            "/api/v1/teams/support/agents/bot",
             "/api/v1/assets/{dataset}",
             "/api/v1/assets/{dataset}/versions/1/rows",
             "/api/v1/prompts/{prompt}",
@@ -131,6 +130,17 @@ class TestVisibility:
         for outsider in ("carol", "elif", "admin"):
             response = world[outsider].get(path)
             assert response.status_code == 404, (outsider, response.text)
+
+    def test_an_admin_outside_a_team_learns_only_that_they_are_not_in_it(self, world):
+        """An admin sees every team, so the team is no secret; its agents are."""
+        path = "/api/v1/teams/support/agents/"
+        assert world["alice"].get(path + "bot").status_code == 200
+        for outsider in ("carol", "elif"):
+            assert world[outsider].get(path + "bot").status_code == 404
+        real = world["admin"].get(path + "bot")
+        unknown = world["admin"].get(path + "no-such-agent")
+        assert real.status_code == unknown.status_code == 403
+        assert real.json() == unknown.json()
 
     @pytest.mark.parametrize(
         "path",
