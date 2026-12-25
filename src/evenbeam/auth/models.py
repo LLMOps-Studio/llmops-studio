@@ -3,7 +3,7 @@
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class Role(str, Enum):
@@ -110,11 +110,30 @@ class UserRecord(BaseModel):
 
 
 class UserUpdate(BaseModel):
-    is_active: bool
+    """What an admin changes of another user; only the fields that change."""
+
+    is_active: bool | None = None
+    is_admin: bool | None = None
+
+
+class ProfileUpdate(BaseModel):
+    """What a user changes of the own account. The username stays: records
+    and API clients name the user with it."""
+
+    display_name: str = Field(max_length=200)
+
+    @field_validator("display_name")
+    @classmethod
+    def _one_line(cls, value: str) -> str:
+        name = " ".join(value.split())
+        if not name or not name.isprintable():
+            raise ValueError("give a name of visible characters")
+        return name
 
 
 class PasswordReset(BaseModel):
-    """A new password that an admin gives to another user."""
+    """A new password without the old one: with a link, or from the command
+    line of the server."""
 
     password: str = Field(min_length=12, max_length=1024)
 
@@ -124,6 +143,34 @@ class PasswordChange(BaseModel):
 
     current: str = Field(min_length=1, max_length=1024)
     password: str = Field(min_length=12, max_length=1024)
+
+
+class PasswordLinkCreated(BaseModel):
+    """The token is shown once. The page of the link is ``/password/<token>``."""
+
+    token: str
+    expires_at: datetime
+
+
+class PasswordLinkPreview(BaseModel):
+    username: str
+    # The account has no password yet.
+    first: bool
+    expires_at: datetime
+
+
+class PasswordLinkRecord(BaseModel):
+    """What a user sees of the links that an admin made for them."""
+
+    id: int
+    created_by: str | None
+    created_at: datetime
+    expires_at: datetime
+    used_at: datetime | None
+    cancelled_at: datetime | None
+    seen_at: datetime | None
+    # True: the link still works.
+    open: bool
 
 
 class ApiKeyCreate(BaseModel):

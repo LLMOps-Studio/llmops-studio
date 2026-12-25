@@ -1,5 +1,6 @@
 """Collects the system status: gateway, executor and run queue."""
 
+from collections.abc import Awaitable, Callable
 from typing import Literal
 
 from evenbeam.client.gateway import GatewayChatClient
@@ -21,6 +22,11 @@ class SystemStatusService:
         self._gateway = gateway
         self._store = store
         self.labs = labs
+        self.nightly_on: Callable[[], Awaitable[bool]] = self._always
+
+    @staticmethod
+    async def _always() -> bool:
+        return True
 
     async def status(self) -> SystemStatus:
         health = await self._gateway.health()
@@ -34,6 +40,7 @@ class SystemStatusService:
             ),
             runs=RunCounts(waiting=waiting, running=running),
             labs=await self.labs.statuses() if self.labs is not None else [],
+            nightly_on=await self.nightly_on(),
         )
 
     async def models(self) -> ModelList:

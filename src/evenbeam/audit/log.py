@@ -61,9 +61,12 @@ class AuditLog:
         actor: str | None = None,
         kind: str | None = None,
         before: int | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
     ) -> list[AuditEntry]:
         """Newest first. ``kind``: the first part of the action (``gate``,
-        ``version``, ``asset`` ...); ``before``: entries older than this id."""
+        ``version``, ``asset`` ...); ``before``: entries older than this id;
+        ``since`` and ``until``: the time, without ``until`` itself."""
         query = (
             select(AuditRow, UserRow.username)
             .outerjoin(UserRow, AuditRow.actor_id == UserRow.id)
@@ -80,6 +83,10 @@ class AuditLog:
             query = query.where(AuditRow.action.startswith(f"{kind}."))
         if before is not None:
             query = query.where(AuditRow.id < before)
+        if since is not None:
+            query = query.where(AuditRow.at >= since)
+        if until is not None:
+            query = query.where(AuditRow.at < until)
         async with self._database.session() as session:
             rows = await session.execute(query)
             return [

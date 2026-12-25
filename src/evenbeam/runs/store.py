@@ -11,6 +11,7 @@ from evenbeam.db import Database, NodeRunRow, RunRow
 from evenbeam.db.tables import (
     AssetRow,
     AssetVersionRow,
+    GateRunRow,
     ProjectRow,
     WorkflowRow,
     WorkflowVersionRow,
@@ -24,6 +25,7 @@ from evenbeam.engine import (
 )
 from evenbeam.errors import RunNotFoundError
 
+from .answers import AnswerStore
 from .models import NodeRunRecord, QueuedRunRow, RunPage, RunRecord, RunSummary
 
 
@@ -46,6 +48,8 @@ class RunStore:
         params: dict[str, Any],
         project_id: int,
         workflow_version_id: int | None = None,
+        continue_from: str | None = None,
+        file_print: str | None = None,
     ) -> None:
         """Insert the run and one pending row per node."""
         async with self._database.session() as session, session.begin():
@@ -59,6 +63,8 @@ class RunStore:
                     created_at=datetime.now(UTC),
                     workflow_version_id=workflow_version_id,
                     project_id=project_id,
+                    continue_from=continue_from,
+                    file_print=file_print,
                     nodes=[
                         NodeRunRow(
                             node_id=node.id,
@@ -85,7 +91,9 @@ class RunStore:
                 row.finished_at = event.at
                 row.attempts = event.detail.get("attempts", row.attempts)
 
-    async def save_result(self, result: RunResult) -> bool:
+    async def save_result(
+        self, result: RunResult, launch: datetime | None = None
+    ) -> bool:
         """Write the final state of every node, with outputs and errors.
 
         False when the run is no longer running: the reaper closed it
@@ -96,7 +104,7 @@ class RunStore:
             run = await session.get(RunRow, result.run_id)
             if run is None:
                 raise RunNotFoundError(result.run_id)
-            if run.status != RunStatus.RUNNING.value:
+            if not self._is_of(run, launch):
                 return False
             run.status = result.status.value
             run.finished_at = datetime.now(UTC)
@@ -113,9 +121,21 @@ class RunStore:
                 )
                 row.error_type = node.error.type if node.error else None
                 row.error_message = node.error.message if node.error else None
+            if result.status is RunStatus.SUCCEEDED:
+                await AnswerStore.forget(session, result.run_id)
         return True
 
-    async def mark_failed(self, run_id: str, message: str) -> bool:
+    @staticmethod
+    def _is_of(run: RunRow, launch: datetime | None) -> bool:
+        """The run is running, and in the launch that asks (None: any)."""
+        return run.status == RunStatus.RUNNING.value and launch in (
+            None,
+            run.launched_at,
+        )
+
+    async def mark_failed(
+        self, run_id: str, message: str, launch: datetime | None = None
+    ) -> bool:
         """For a run that stopped outside the engine (a worker crash).
 
         False when the run had already ended: nothing changes then.
@@ -124,7 +144,7 @@ class RunStore:
             run = await session.get(RunRow, run_id)
             if run is None:
                 raise RunNotFoundError(run_id)
-            if run.status != RunStatus.RUNNING.value:
+            if not self._is_of(run, launch):
                 return False
             run.status = RunStatus.FAILED.value
             run.finished_at = datetime.now(UTC)
@@ -132,7 +152,7 @@ class RunStore:
             return True
 
     async def mark_stopped(self, run_id: str, message: str) -> bool:
-        """For a queued or running run that a person stops. False when the
+        """For a queued, running or paused run that a person stops. False when the
         run had already ended: nothing changes then."""
         now = datetime.now(UTC)
         async with self._database.session() as session, session.begin():
@@ -141,7 +161,11 @@ class RunStore:
                 .where(
                     RunRow.id == run_id,
                     RunRow.status.in_(
-                        [RunStatus.QUEUED.value, RunStatus.RUNNING.value]
+                        [
+                            RunStatus.QUEUED.value,
+                            RunStatus.RUNNING.value,
+                            RunStatus.PAUSED.value,
+                        ]
                     ),
                 )
                 .values(status=RunStatus.STOPPED.value, finished_at=now, error=message)
@@ -161,18 +185,91 @@ class RunStore:
             )
             return True
 
-    async def is_running(self, run_id: str) -> bool:
-        async with self._database.session() as session:
-            status = await session.scalar(
-                select(RunRow.status).where(RunRow.id == run_id)
+    async def mark_paused(self, run_id: str) -> bool:
+        """Hold a queued or running run. It keeps its id and its answers,
+        and gives its place free. False: it does not run."""
+        async with self._database.session() as session, session.begin():
+            result = await session.execute(
+                update(RunRow)
+                .where(
+                    RunRow.id == run_id,
+                    RunRow.status.in_(
+                        [RunStatus.QUEUED.value, RunStatus.RUNNING.value]
+                    ),
+                )
+                .values(status=RunStatus.PAUSED.value)
+                .returning(RunRow.id)
             )
-            return status == RunStatus.RUNNING.value
+            if result.scalar_one_or_none() is None:
+                return False
+            await session.execute(
+                update(NodeRunRow)
+                .where(
+                    NodeRunRow.run_id == run_id,
+                    NodeRunRow.status == NodeRunStatus.RUNNING.value,
+                )
+                .values(status=NodeRunStatus.PENDING.value, started_at=None)
+            )
+            return True
 
-    async def beat(self, run_id: str) -> None:
+    async def mark_resumed(self, run_id: str) -> bool:
+        """Put a paused run back in the queue. The nodes start again; a node
+        that asks a model finds its answers. False: it is not paused."""
+        async with self._database.session() as session, session.begin():
+            result = await session.execute(
+                update(RunRow)
+                .where(RunRow.id == run_id, RunRow.status == RunStatus.PAUSED.value)
+                .values(
+                    status=RunStatus.QUEUED.value, launched_at=None, heartbeat_at=None
+                )
+                .returning(RunRow.id)
+            )
+            if result.scalar_one_or_none() is None:
+                return False
+            await session.execute(
+                update(NodeRunRow)
+                .where(NodeRunRow.run_id == run_id)
+                .values(
+                    status=NodeRunStatus.PENDING.value,
+                    started_at=None,
+                    finished_at=None,
+                )
+            )
+            return True
+
+    async def take(self, run_id: str) -> datetime | None:
+        """The executor takes the run that it got: the time of this launch.
+        None: the run does not wait for an executor (any more)."""
+        async with self._database.session() as session, session.begin():
+            return (
+                await session.execute(
+                    update(RunRow)
+                    .where(
+                        RunRow.id == run_id,
+                        RunRow.status == RunStatus.RUNNING.value,
+                        RunRow.heartbeat_at.is_(None),
+                    )
+                    .values(heartbeat_at=datetime.now(UTC))
+                    .returning(RunRow.launched_at)
+                )
+            ).scalar_one_or_none()
+
+    async def is_running(self, run_id: str, launch: datetime) -> bool:
+        """True while the run is in the same launch: after a pause and a
+        resume, another executor has it."""
+        async with self._database.session() as session:
+            run = await session.get(RunRow, run_id)
+            return run is not None and self._is_of(run, launch)
+
+    async def beat(self, run_id: str, launch: datetime) -> None:
         async with self._database.session() as session, session.begin():
             await session.execute(
                 update(RunRow)
-                .where(RunRow.id == run_id, RunRow.status == RunStatus.RUNNING.value)
+                .where(
+                    RunRow.id == run_id,
+                    RunRow.status == RunStatus.RUNNING.value,
+                    RunRow.launched_at == launch,
+                )
                 .values(heartbeat_at=datetime.now(UTC))
             )
 
@@ -285,6 +382,12 @@ class RunStore:
             if run is None:
                 raise RunNotFoundError(run_id)
             record = self._record(run)
+            if record.status is not RunStatus.SUCCEEDED:
+                await AnswerStore.progress(session, run_id, record.nodes)
+            if record.status in (RunStatus.FAILED, RunStatus.STOPPED):
+                record.can_continue = await AnswerStore.kept(
+                    session, run_id
+                ) and not await self._of_gate(session, run_id)
             record.project = await session.scalar(
                 select(ProjectRow.slug).where(ProjectRow.id == run.project_id)
             )
@@ -381,6 +484,20 @@ class RunStore:
             )
         return sorted(sha256s - own)
 
+    async def version_of(self, run_id: str) -> int | None:
+        """The saved workflow version that the run started from."""
+        async with self._database.session() as session:
+            return await session.scalar(
+                select(RunRow.workflow_version_id).where(RunRow.id == run_id)
+            )
+
+    async def file_print(self, run_id: str) -> str | None:
+        """The hash of the files that the run names by path."""
+        async with self._database.session() as session:
+            return await session.scalar(
+                select(RunRow.file_print).where(RunRow.id == run_id)
+            )
+
     async def version_hash(self, version_id: int) -> str | None:
         """The content hash of a saved workflow version; None if it is gone."""
         async with self._database.session() as session:
@@ -405,6 +522,13 @@ class RunStore:
             workflow_id=workflow_id,
             workflow_version=f"{workflow_name}@v{number}" if number else None,
         )
+
+    @staticmethod
+    async def _of_gate(session: AsyncSession, run_id: str) -> bool:
+        found = await session.scalar(
+            select(GateRunRow.id).where(GateRunRow.run_id == run_id).limit(1)
+        )
+        return found is not None
 
     @staticmethod
     async def _node_row(session: AsyncSession, run_id: str, node_id: str) -> NodeRunRow:
@@ -444,6 +568,7 @@ class RunStore:
                     outputs=row.outputs,
                     error_type=row.error_type,
                     error_message=row.error_message,
+                    total=row.total,
                 )
                 for row in run.nodes
             ],

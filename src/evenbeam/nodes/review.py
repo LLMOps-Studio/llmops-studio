@@ -1,19 +1,16 @@
 """The code gate profile: the review lab on each item of a golden set, and
 the scores of its security findings against the expected lines."""
 
-import asyncio
 import json
-import time
 from typing import Any, ClassVar, Literal
 
 from pydantic import Field
 
-from evenbeam.client.labs import LabClient
 from evenbeam.engine import Node, NodeConfig, NodeSpec, Port, PortType, RunContext
 
 from .lab_results import ReviewReport
+from .lab_sets import LabSetConfig, LabSetNode
 from .payloads import (
-    Dataset,
     DatasetItem,
     ModelRef,
     Prediction,
@@ -23,19 +20,16 @@ from .payloads import (
 from .rates import RateBuilder
 
 
-class CodeReviewSetConfig(NodeConfig):
+class CodeReviewSetConfig(LabSetConfig):
     code_field: str = Field(default="code", description="The item field with the code")
-    # Reviews in flight. The review lab also runs bandit and pylint per call.
-    concurrency: int = Field(default=2, ge=1, le=16)
 
 
-class CodeReviewSetNode(Node):
+class CodeReviewSetNode(LabSetNode):
     """Reviews every dataset item with the review lab.
 
     The model of the version reviews the code; the prompt of the version
     goes to the lab as the team's instructions. Each row has the findings
-    as JSON. A failed review is a row without output, and the other items
-    continue; the node fails only when every review fails.
+    as JSON.
     """
 
     spec = NodeSpec(
@@ -43,96 +37,36 @@ class CodeReviewSetNode(Node):
         title="Code review (dataset)",
         category="labs",
         description="Review lab on each item: tool and model findings, as predictions.",
-        inputs=[
-            Port(name="dataset", type=PortType.DATASET),
-            Port(name="model", type=PortType.MODEL),
-            Port(name="prompt", type=PortType.PROMPT),
-        ],
-        outputs=[Port(name="predictions", type=PortType.PREDICTIONS)],
+        inputs=[*LabSetNode.IN, Port(name="prompt", type=PortType.PROMPT)],
+        outputs=LabSetNode.OUT,
         timeout_s=3600,
         lab="review",
     )
     config_model = CodeReviewSetConfig
     config: CodeReviewSetConfig
 
-    async def run(self, inputs: dict[str, Any], context: RunContext) -> dict[str, Any]:
-        dataset: Dataset = inputs["dataset"]
-        model: ModelRef = inputs["model"]
-        prompt: PromptTemplate = inputs["prompt"]
-        missing = [
-            item.id
-            for item in dataset.items
-            if self.config.code_field not in item.fields
-        ]
-        if missing:
-            raise ValueError(
-                f"{len(missing)} item(s) have no field '{self.config.code_field}', "
-                f"e.g. item '{missing[0]}'"
-            )
-        instructions = "\n".join(
-            part for part in (prompt.system, prompt.template) if part.strip()
-        )
-        limit = asyncio.Semaphore(self.config.concurrency)
-        rows = list(
-            await asyncio.gather(
-                *(
-                    self._review(limit, model, instructions, item)
-                    for item in dataset.items
-                )
-            )
-        )
-        failed = [row for row in rows if row.error is not None]
-        if rows and len(failed) == len(rows):
-            raise RuntimeError(
-                f"all {len(rows)} reviews failed; first: {failed[0].error}"
-            )
-        return {
-            "predictions": Predictions(
-                model=model.alias,
-                prompt=f"{prompt.name}@{prompt.version}",
-                dataset_hash=dataset.content_hash,
-                reruns=1,
-                rows=rows,
-            )
-        }
+    @property
+    def field(self) -> str:
+        return self.config.code_field
 
-    async def _review(
+    async def answer(
         self,
-        limit: asyncio.Semaphore,
         model: ModelRef,
-        instructions: str,
+        prompt: PromptTemplate | None,
         item: DatasetItem,
-    ) -> Prediction:
-        client: LabClient = self.resources["lab_client"]
+        context: RunContext,
+    ) -> str:
+        parts = (prompt.system, prompt.template) if prompt else ()
+        instructions = "\n".join(part for part in parts if part.strip())
         body = {
-            "code_snippet": str(item.fields[self.config.code_field]),
+            "code_snippet": str(item.fields[self.field]),
             "model": model.model,
             "instructions": instructions or None,
         }
-        async with limit:
-            started = time.perf_counter()
-            try:
-                answer = ReviewReport.model_validate(
-                    await client.post("review", "/review", body)
-                )
-            except Exception as error:  # noqa: BLE001
-                return Prediction(
-                    item_id=item.id,
-                    rerun=0,
-                    output=None,
-                    expected=item.expected,
-                    latency_s=None,
-                    error=f"{type(error).__name__}: {error}",
-                )
-            seconds = time.perf_counter() - started
-        findings = [finding.model_dump(mode="json") for finding in answer.findings]
-        return Prediction(
-            item_id=item.id,
-            rerun=0,
-            output=json.dumps(findings),
-            expected=item.expected,
-            latency_s=seconds,
+        report = ReviewReport.model_validate(
+            await self.client.post("review", "/review", body)
         )
+        return json.dumps([f.model_dump(mode="json") for f in report.findings])
 
 
 class FindingsScorerConfig(NodeConfig):

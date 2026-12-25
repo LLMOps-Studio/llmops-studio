@@ -9,6 +9,7 @@ from fastapi import APIRouter, Request, Response
 from evenbeam.agents import (
     AgentCreate,
     AgentRecord,
+    AgentUpdate,
     MemberSet,
     RegistryService,
     StageChange,
@@ -45,6 +46,7 @@ class AgentRoutes:
             ("/agents", self.create_agent, "POST", AgentRecord, 201),
             ("/agents", self.list_agents, "GET", list[AgentRecord], 200),
             (AGENT, self.get_agent, "GET", AgentRecord, 200),
+            (AGENT, self.update_agent, "PATCH", AgentRecord, 200),
             (AGENT + "/versions", self.create_version, "POST", VersionCreated, 201),
             (AGENT + "/versions", self.list_versions, "GET", list[VersionRecord], 200),
             (VERSION, self.get_version, "GET", VersionRecord, 200),
@@ -104,6 +106,20 @@ class AgentRoutes:
         return await self._service.list_agents(
             await self._auth.principal(request),
             await self._address.slug(request, project),
+        )
+
+    async def update_agent(
+        self,
+        agent: str,
+        body: AgentUpdate,
+        request: Request,
+        project: str | None = None,
+    ) -> AgentRecord:
+        return await self._service.update_agent(
+            await self._auth.principal(request),
+            await self._address.slug(request, project),
+            agent,
+            body,
         )
 
     async def get_agent(

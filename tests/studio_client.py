@@ -4,11 +4,13 @@ import shutil
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+from typing import ClassVar
 
 from fastapi.testclient import TestClient
 from node_fakes import FakeGatewayAdmin, FakeLabDirectory, FakeModelDirectory
 
 from evenbeam.config.settings import StudioConfig
+from evenbeam.db import Migrator
 from evenbeam.engine import NodeCatalog
 from evenbeam.server import StudioApp
 
@@ -18,6 +20,7 @@ class StudioTestClient:
     # disks (WSL) take ~0.4 s each, which makes the API tests very slow.
     FAST_DIR = Path("/dev/shm")
     ADMIN = "admin"
+    _template: ClassVar[tempfile.TemporaryDirectory | None] = None
     ADMIN_PASSWORD = "admin-password-for-tests"
 
     @classmethod
@@ -37,6 +40,7 @@ class StudioTestClient:
         if cls.FAST_DIR.is_dir():
             scratch = Path(tempfile.mkdtemp(dir=cls.FAST_DIR, prefix="studio-test-"))
             folder = scratch
+        cls._migrated(folder / "studio.db")
         config = StudioConfig(
             database_url=f"sqlite+aiosqlite:///{folder / 'studio.db'}",
             admin_username=cls.ADMIN,
@@ -57,6 +61,22 @@ class StudioTestClient:
         finally:
             if scratch is not None:
                 shutil.rmtree(scratch, ignore_errors=True)
+
+    @classmethod
+    def _migrated(cls, path: Path) -> None:
+        """An empty database with every migration. They run once in a test
+        process; each test gets a copy. test_migrations tests them."""
+        if path.exists():
+            return
+        if cls._template is None:
+            cls._template = tempfile.TemporaryDirectory(
+                prefix="studio-template-",
+                dir=cls.FAST_DIR if cls.FAST_DIR.is_dir() else None,
+            )
+            Migrator(
+                f"sqlite+aiosqlite:///{Path(cls._template.name) / 'studio.db'}"
+            ).upgrade()
+        shutil.copyfile(Path(cls._template.name) / "studio.db", path)
 
     @classmethod
     def join(cls, client: TestClient, team: str, role: str = "lead") -> None:

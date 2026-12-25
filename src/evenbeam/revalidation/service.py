@@ -9,6 +9,7 @@ the model behind a provider name can change without notice.
 """
 
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
@@ -36,6 +37,7 @@ from evenbeam.gates import (
 )
 from evenbeam.projects import ProjectScope
 
+from .alarm import MissedCheckAlarm
 from .models import (
     NightReport,
     NightSummary,
@@ -71,6 +73,10 @@ class RevalidationService:
         self._scope = ProjectScope(policy)
         self._gates = gates
         self._max_age = timedelta(days=max_age_days)
+        # The age that an admin set in the app; None: ``max_age_days``.
+        self.max_age: Callable[[], Awaitable[timedelta]] | None = None
+        # Told when the gate of a live version could not start.
+        self.alarm: MissedCheckAlarm | None = None
 
     # ------------------------------------------------------------- check
 
@@ -87,6 +93,8 @@ class RevalidationService:
             session.add(night)
             await session.flush()
             night_id = night.id
+        if self.max_age is not None:
+            self._max_age = await self.max_age()
         for version in await self._production():
             entry = await self._check_safely(version)
             async with self._database.session() as session, session.begin():
@@ -108,6 +116,10 @@ class RevalidationService:
             logger.info(
                 "nightly: %s %s (%s)", version.ref, entry.outcome.value, entry.reason
             )
+            if entry.outcome is RevalidationOutcome.ERROR and self.alarm is not None:
+                await self.alarm.not_checked(
+                    version.project_id, version.ref, entry.reason
+                )
         return await self._report(Principal.system(), night_id)
 
     async def _check_safely(self, version: ProductionVersion) -> RevalidationEntry:

@@ -3,6 +3,7 @@ each provider, and the cost of runs."""
 
 import time
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import delete, select
 
@@ -15,6 +16,7 @@ from evenbeam.db.tables import (
     ProviderLimitRow,
     ProviderPriceRow,
     ProviderProjectRow,
+    TeamRow,
 )
 from evenbeam.errors import ConflictError, ForbiddenError, NotFoundError, StudioError
 from evenbeam.projects import ProjectScope
@@ -23,12 +25,16 @@ from evenbeam.runs import RunUsage
 from .client import GatewayAdminClient
 from .models import (
     EgressChange,
+    ModelAdd,
     ModelPlace,
+    OllamaReport,
     PriceList,
+    ProjectName,
     ProviderAccess,
     ProviderAccessChange,
     ProviderPrice,
     ProviderReport,
+    UpstreamModels,
 )
 
 
@@ -58,22 +64,105 @@ class ProviderService:
         self._policy.require(principal, self.PERMISSION)
         return await self.admin.providers()
 
-    async def set_allowlist(
+    async def set_egress(
         self, principal: Principal, change: EgressChange
     ) -> ProviderReport:
+        """Change the egress mode, the allowlist, or both. Audit:
+        gateway.egress."""
         self._policy.require(principal, self.PERMISSION)
         before = await self.admin.providers()
-        report = await self.admin.set_allowlist(change.allowlist)
+        report = await self.admin.set_egress(change.mode, change.allowlist)
+        detail = {"before": before.allowlist, "after": report.allowlist}
+        if before.egress_mode != report.egress_mode:
+            detail["mode"] = [before.egress_mode, report.egress_mode]
+        await self._changed(
+            principal, "gateway.egress", "gateway:allowlist", detail, change.reason
+        )
+        return report
+
+    async def set_key(
+        self, principal: Principal, provider: str, key: str | None
+    ) -> ProviderReport:
+        """Send a provider key to the gateway, or forget it (None). The audit
+        entry says who and when, never the key."""
+        self._policy.require(principal, self.PERMISSION)
+        report = await self.admin.set_key(provider, key)
+        action = "provider.key.set" if key else "provider.key.remove"
+        await self._changed(principal, action, f"provider:{provider}")
+        return report
+
+    async def add_provider(
+        self, principal: Principal, name: str, base_url: str
+    ) -> ProviderReport:
+        self._policy.require(principal, self.PERMISSION)
+        report = await self.admin.add_provider(name, base_url)
+        await self._changed(
+            principal, "provider.add", f"provider:{name}", {"base_url": base_url}
+        )
+        return report
+
+    async def remove_provider(self, principal: Principal, name: str) -> ProviderReport:
+        self._policy.require(principal, self.PERMISSION)
+        report = await self.admin.remove_provider(name)
+        await self._changed(principal, "provider.remove", f"provider:{name}")
+        return report
+
+    async def upstream_models(
+        self, principal: Principal, provider: str
+    ) -> UpstreamModels:
+        """The models that a provider offers; this tests its key too."""
+        self._policy.require(principal, self.PERMISSION)
+        return await self.admin.upstream_models(provider)
+
+    async def add_model(self, principal: Principal, body: ModelAdd) -> ProviderReport:
+        self._policy.require(principal, self.PERMISSION)
+        report = await self.admin.add_model(body.name, body.provider, body.model)
+        await self._changed(
+            principal,
+            "model.add",
+            f"model:{body.name}",
+            {"provider": body.provider, "model": body.model},
+        )
+        return report
+
+    async def remove_model(self, principal: Principal, name: str) -> ProviderReport:
+        self._policy.require(principal, self.PERMISSION)
+        report = await self.admin.remove_model(name)
+        await self._changed(principal, "model.remove", f"model:{name}")
+        return report
+
+    async def ollama(self, principal: Principal) -> OllamaReport:
+        self._policy.require(principal, self.PERMISSION)
+        return await self.admin.ollama()
+
+    async def set_ollama(self, principal: Principal, url: str | None) -> OllamaReport:
+        """Use the Ollama at ``url`` for the next request."""
+        self._policy.require(principal, self.PERMISSION)
+        report = await self.admin.set_ollama(url)
+        await self._changed(
+            principal, "gateway.ollama", "provider:ollama", {"url": report.url}
+        )
+        return report
+
+    async def _changed(
+        self,
+        principal: Principal,
+        action: str,
+        target: str,
+        detail: dict[str, Any] | None = None,
+        reason: str = "",
+    ) -> None:
+        """Forget what the gateway said before, and write the audit entry."""
+        self._providers_at = self._local_at = float("-inf")
         async with self._database.session() as session, session.begin():
             AuditLog.add(
                 session,
                 principal.user_id,
-                "gateway.egress",
-                "gateway:allowlist",
-                reason=change.reason,
-                detail={"before": before.allowlist, "after": report.allowlist},
+                action,
+                target,
+                reason=reason,
+                detail=detail,
             )
-        return report
 
     async def prices(self, principal: Principal) -> PriceList:
         self._policy.require(principal, self.PERMISSION)
@@ -114,6 +203,22 @@ class ProviderService:
         self._policy.require(principal, self.PERMISSION)
         async with self._database.session() as session:
             return await self._access(session)
+
+    async def project_names(self, principal: Principal) -> list[ProjectName]:
+        """Every project that is not archived, by name only: an admin opens
+        a provider also to the projects of a team that they are not in."""
+        self._policy.require(principal, self.PERMISSION)
+        async with self._database.session() as session:
+            rows = await session.execute(
+                select(ProjectRow.slug, ProjectRow.name, TeamRow.slug)
+                .outerjoin(TeamRow, TeamRow.id == ProjectRow.team_id)
+                .where(ProjectRow.archived_at.is_(None))
+            )
+            names = [
+                ProjectName(slug=slug, name=name, team=team)
+                for slug, name, team in rows.tuples()
+            ]
+        return sorted(names, key=lambda item: item.name.lower())
 
     async def set_access(
         self, principal: Principal, provider: str, change: ProviderAccessChange

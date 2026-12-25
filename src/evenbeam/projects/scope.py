@@ -10,6 +10,7 @@ lead is a lead in every project of the team. A team member without a
 project role sees the project's name only: its contents answer 403.
 """
 
+from datetime import datetime
 from typing import ClassVar
 
 from sqlalchemy import Select, or_, select
@@ -187,6 +188,12 @@ class ProjectScope:
             raise ForbiddenError(f"'{principal.username}' may not {permission}{where}")
         if write and project.archived_at is not None:
             raise ConflictError(f"project '{project.slug}' is archived")
+
+    @staticmethod
+    def check_open(name: str, archived_at: datetime | None) -> None:
+        """409: an archived thing takes no change."""
+        if archived_at is not None:
+            raise ConflictError(f"{name} is archived; bring it back first")
 
     @staticmethod
     def join_first(team: str) -> str:

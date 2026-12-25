@@ -76,6 +76,11 @@ class TestProviderAccess:
         platform.limit(None)
         assert platform.run("hr") == 202
 
+    def test_an_admin_chooses_from_the_names_of_all_projects(self, platform):
+        names = platform.admin.get("/api/v1/admin/provider-projects").json()
+        assert {"slug": "hr", "name": "hr", "team": None} in names
+        assert {item["slug"] for item in names} >= {"hr", "ops"}
+
     def test_only_admin_changes_access(self, platform, tmp_path):
         platform.admin.post(
             "/api/v1/users", json={"username": "can", "password": "a-long-password-1"}
@@ -85,6 +90,7 @@ class TestProviderAccess:
 
         response = can.put("/api/v1/admin/provider-access/groq", json={"projects": []})
         assert response.status_code == 403
+        assert can.get("/api/v1/admin/provider-projects").status_code == 403
 
     def test_model_list_of_a_project_has_only_its_providers(self, platform):
         platform.limit(["hr"])

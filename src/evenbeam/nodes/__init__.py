@@ -13,6 +13,13 @@ from .checks import (
 )
 from .decide import ComparePairedNode, GateNode
 from .generate import GenerateNode
+from .judge import ModelJudgeNode, ServiceCheckNode
+from .lab_sets import (
+    MemoryChatSetNode,
+    MemoryConsistencyCheckNode,
+    SchemaExtractSetNode,
+    SchemaProbeSetNode,
+)
 from .labs import (
     CodeReviewNode,
     MemoryChatNode,
@@ -54,6 +61,12 @@ class StudioCatalog:
         FaithfulnessNode,
         CodeReviewSetNode,
         FindingsScorerNode,
+        ModelJudgeNode,
+        ServiceCheckNode,
+        SchemaExtractSetNode,
+        SchemaProbeSetNode,
+        MemoryChatSetNode,
+        MemoryConsistencyCheckNode,
     )
 
     @classmethod
@@ -61,7 +74,8 @@ class StudioCatalog:
         """``resources``: ``chat_client`` (GatewayChatClient) for generate,
         ``lab_client`` (LabClient) for the lab nodes, ``datasets_dir`` and
         ``uploads_dir`` for dataset_loader, ``uploads_dir`` for the corpus of
-        rag_benchmark."""
+        rag_benchmark, ``check_services`` (ServiceDirectory) for
+        service_check."""
         catalog = NodeCatalog(resources)
         for node_class in cls.NODES:
             catalog.register(node_class)

@@ -18,7 +18,7 @@ class PersonalProject:
             return project
         project = ProjectRow(
             slug=await cls.free_slug(session, f"{user.username}-personal"),
-            name=f"{user.display_name or user.username} (personal)",
+            name=f"{user.username} (personal)",
             description="",
             owner_user_id=user.id,
             created_at=datetime.now(UTC),

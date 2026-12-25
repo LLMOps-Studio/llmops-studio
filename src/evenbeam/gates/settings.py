@@ -1,5 +1,6 @@
 """Gate settings of an agent: its dataset and stricter thresholds."""
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from evenbeam.agents import RegistryService
@@ -7,10 +8,11 @@ from evenbeam.assets.refs import AssetRefs
 from evenbeam.audit import AuditLog
 from evenbeam.auth import AccessPolicy, Principal
 from evenbeam.db import Database
-from evenbeam.db.tables import AgentRow, AssetRow, AssetVersionRow
+from evenbeam.db.tables import AgentRow, AssetRow, AssetVersionRow, CheckServiceRow
 from evenbeam.errors import InvalidInputError
 from evenbeam.projects import ProjectScope
 
+from .library import SuiteLibrary
 from .models import GateSettings, GateSettingsView, Suite
 from .suites import SuiteStore
 
@@ -26,6 +28,7 @@ class GateSettingsService:
     def __init__(
         self, database: Database, policy: AccessPolicy, suites: SuiteStore
     ) -> None:
+        self.library = SuiteLibrary(suites)
         self._database = database
         self._scope = ProjectScope(policy)
         self._suites = suites
@@ -50,13 +53,17 @@ class GateSettingsService:
         async with self._database.session() as session, session.begin():
             row = await self._scope.require(session, principal, project, "agent.update")
             agent = await RegistryService.find_agent(session, row, agent_slug)
-            suite = self._suites.load(settings.suite or agent.type)
+            self._scope.check_open(f"agent '{agent_slug}'", agent.archived_at)
+            suite = await self.library.load(
+                session, row.id, settings.suite or agent.type
+            )
             self.check_stricter(suite, settings)
             if settings.dataset_version_id is not None and settings.dataset:
                 raise InvalidInputError(
                     "give a dataset version or a dataset name, not both"
                 )
             await self._chosen(session, suite, settings, agent)
+            await self._check_service(session, agent, settings)
             agent.gate_settings = settings.model_dump(mode="json")
             AuditLog.add(
                 session,
@@ -75,7 +82,9 @@ class GateSettingsService:
 
     async def effective(self, session: AsyncSession, agent: AgentRow) -> Suite:
         """The agent's suite with its settings applied."""
-        suite = self._suites.load(self.suite_name(agent))
+        suite = await self.library.load(
+            session, agent.project_id, self.suite_name(agent)
+        )
         if not agent.gate_settings:
             return suite
         settings = GateSettings.model_validate(agent.gate_settings)
@@ -140,6 +149,32 @@ class GateSettingsService:
                     " a higher value would loosen the gate"
                 )
 
+        for name in Suite.OPTIONAL:
+            own, added = getattr(suite, name), getattr(settings, name)
+            if own and added and added.min_ci_lower < own.min_ci_lower:
+                raise InvalidInputError(
+                    f"{name} must be at least {own.min_ci_lower} (the suite);"
+                    " a lower value would loosen the gate"
+                )
+
+    @staticmethod
+    async def _check_service(
+        session: AsyncSession, agent: AgentRow, settings: GateSettings
+    ) -> None:
+        if settings.service is None:
+            return
+        found = await session.scalar(
+            select(CheckServiceRow.id).where(
+                CheckServiceRow.project_id == agent.project_id,
+                CheckServiceRow.name == settings.service.name,
+                CheckServiceRow.archived_at.is_(None),
+            )
+        )
+        if found is None:
+            raise InvalidInputError(
+                f"the project has no check service '{settings.service.name}'"
+            )
+
     async def _dataset(
         self, session: AsyncSession, suite: Suite, version_id: int, agent: AgentRow
     ) -> tuple[AssetVersionRow, AssetRow]:
@@ -166,7 +201,9 @@ class GateSettingsService:
         return version, asset
 
     async def _view(self, session: AsyncSession, agent: AgentRow) -> GateSettingsView:
-        suite = self._suites.load(self.suite_name(agent))
+        suite = await self.library.load(
+            session, agent.project_id, self.suite_name(agent)
+        )
         settings = GateSettings.model_validate(agent.gate_settings or {})
         dataset = suite.dataset.path
         chosen = await self._chosen(session, suite, settings, agent)
@@ -188,6 +225,8 @@ class GateSettingsService:
             suite_margin=(
                 suite.checks.vs_baseline.margin if suite.checks.vs_baseline else None
             ),
+            suite_judge=suite.judge,
+            suite_service=suite.service,
             required_fields=SuiteStore.required_fields(suite),
             dataset=dataset,
         )

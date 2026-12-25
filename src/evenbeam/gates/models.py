@@ -62,6 +62,22 @@ class SuiteChecks(BaseModel):
     vs_baseline: PairedSettings | None = None
 
 
+class JudgeCheck(BaseModel):
+    """A second model reads each answer and says good or bad."""
+
+    model: str = Field(min_length=1, max_length=200)
+    # Its answer is yes for a good answer.
+    question: str = Field(min_length=5, max_length=2000)
+    min_ci_lower: float = Field(ge=0.5, le=1.0)
+
+
+class ServiceCheck(BaseModel):
+    """A web service of the project says good or bad for each answer."""
+
+    name: str = Field(min_length=1, max_length=64)
+    min_ci_lower: float = Field(ge=0.5, le=1.0)
+
+
 class MinimumSamples(BaseModel):
     rate: int = Field(default=30, ge=1)
     latency: int = Field(default=20, ge=1)
@@ -83,7 +99,26 @@ class Suite(BaseModel):
     reruns: int = Field(default=1, ge=1, le=10)
     concurrency: int = Field(default=4, ge=1, le=64)
     checks: SuiteChecks
+    judge: JudgeCheck | None = None
+    service: ServiceCheck | None = None
     min_n: MinimumSamples = MinimumSamples()
+
+    # Newer fields: they stay out of the hash when they are empty, so the
+    # hash of an older suite does not change.
+    OPTIONAL: ClassVar[tuple[str, ...]] = ("judge", "service")
+
+    def rate_limits(self) -> dict[str, float]:
+        """Rate check -> the least low end that passes."""
+        limits = {
+            name: threshold.min_ci_lower
+            for name in self.checks.RATES
+            if (threshold := getattr(self.checks, name)) is not None
+        }
+        if self.judge is not None:
+            limits["judge"] = self.judge.min_ci_lower
+        if self.service is not None:
+            limits["service"] = self.service.min_ci_lower
+        return limits
 
     @model_validator(mode="after")
     def _check_consistency(self) -> "Suite":
@@ -265,6 +300,8 @@ class GateRunRecord(BaseModel):
     # Inputs that differ from the last gate of the same version and suite;
     # None: there was no earlier gate.
     changes: list[InputChange] | None = None
+    # True: the gate stopped or broke, and its answers are kept.
+    can_continue: bool = False
 
 
 class GateSettings(BaseModel):
@@ -285,6 +322,17 @@ class GateSettings(BaseModel):
     # How much worse than the baseline the candidate may be; at most the
     # suite's margin (0.03: a drop of 4 points does not pass).
     margin: float | None = Field(default=None, ge=0.0, lt=1.0)
+    # Checks that the agent adds to its suite. A judge or a service that is
+    # in the suite itself stays; here it can only get a higher limit.
+    judge: JudgeCheck | None = None
+    service: ServiceCheck | None = None
+    # How often the judge said the same as the lead who chose it.
+    judge_agreement: "JudgeAgreement | None" = None
+
+
+class JudgeAgreement(BaseModel):
+    same: int = Field(ge=0)
+    total: int = Field(ge=1, le=100)
 
 
 class GateSettingsView(BaseModel):
@@ -295,6 +343,9 @@ class GateSettingsView(BaseModel):
     suite_p95_max_s: float | None
     # The suite's margin against the baseline; None: no baseline check.
     suite_margin: float | None = None
+    # The judge and the service in the suite itself.
+    suite_judge: JudgeCheck | None = None
+    suite_service: ServiceCheck | None = None
     # Fields that a dataset of this suite needs.
     required_fields: list[str]
     # "name@number" of the uploaded dataset, or the suite's file path.
@@ -306,6 +357,86 @@ class SuiteDetail(BaseModel):
     # Hash of the suite and its dataset: gate results are bound to it.
     suite_hash: str
     suite: Suite
+
+
+class OwnSuiteState(str, Enum):
+    DRAFT = "draft"
+    # A lead has to read it.
+    PROPOSED = "proposed"
+    # The draft is the same as the last published version.
+    PUBLISHED = "published"
+
+
+class OwnSuiteSave(BaseModel):
+    # The suite that the draft starts from, e.g. "extraction@1".
+    base: str = Field(min_length=1, max_length=200)
+    suite: Suite
+
+
+class OwnSuiteReturn(BaseModel):
+    reason: str = Field(min_length=1, max_length=5000)
+
+
+class OwnSuiteVersion(BaseModel):
+    number: int
+    suite: Suite
+    published_by: str | None
+    published_at: datetime
+
+
+class OwnSuite(BaseModel):
+    """A gate that a project made itself."""
+
+    project: str
+    name: str
+    base: str
+    state: OwnSuiteState
+    draft: Suite
+    # The suite it started from as it is now; None: it is gone.
+    base_suite: Suite | None
+    # Newest first.
+    versions: list[OwnSuiteVersion]
+    # The agents whose gates use it.
+    used_by: list[str]
+    created_by: str | None
+    changed_by: str | None
+    changed_at: datetime
+
+
+class SuiteTrialRow(BaseModel):
+    """One version: its verdict, and the verdict with the changed gate."""
+
+    version: str
+    gate_id: int
+    before: str
+    # UNKNOWN: a new check has no figures of this version yet.
+    after: str
+    why: str
+
+
+class JudgeSample(BaseModel):
+    item_id: str
+    fields: dict[str, Any]
+    expected: str | None
+    answer: str
+
+
+class JudgeSamples(BaseModel):
+    # None: the agent has no finished gate yet.
+    gate_id: int | None
+    samples: list[JudgeSample]
+
+
+class JudgeQuestion(BaseModel):
+    model: str = Field(min_length=1, max_length=200)
+    question: str = Field(min_length=5, max_length=2000)
+    item_id: str = Field(min_length=1)
+
+
+class JudgeOpinion(BaseModel):
+    item_id: str
+    good: bool
+    text: str
 
 
 class SpecDiff(BaseModel):

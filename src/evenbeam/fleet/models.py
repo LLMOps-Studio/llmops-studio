@@ -1,9 +1,21 @@
 """Rows of the fleet view: one per agent version that matters now."""
 
+from datetime import datetime
+
 from pydantic import BaseModel
 
 from evenbeam.agents import AgentType, Stage
 from evenbeam.gates import GateRunRecord
+
+
+class FailedVersion(BaseModel):
+    """The newest version of an agent when its last gate says FAIL and it is
+    not a candidate: no other row of the fleet shows it."""
+
+    ref: str
+    number: int
+    model: str
+    gate: GateRunRecord
 
 
 class FleetEntry(BaseModel):
@@ -18,6 +30,16 @@ class FleetEntry(BaseModel):
     model: str
     # The latest gate run of this version, finished or running.
     gate: GateRunRecord | None
+    # A live version only. The last gate with a result says FAIL.
+    failing: bool = False
+    # It did not fail, but its last proof is too old, or the last gate could
+    # not run.
+    not_checked: bool = False
+    # The last proof: a gate with a result, or a night that found no change.
+    checked_at: datetime | None = None
+    last_passed_at: datetime | None = None
+    # On the first entry of an agent only.
+    failed_newest: FailedVersion | None = None
 
 
 class FleetFilter(BaseModel):

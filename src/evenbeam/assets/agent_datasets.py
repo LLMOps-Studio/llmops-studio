@@ -63,7 +63,7 @@ class AgentDatasetService:
             uses = await self._uses(session, agent)
             shas = set(uses) | ({current} if current else set())
             uploaded = await self._uploaded(session, agent, shas)
-            base = self._suites.load(suite_name)
+            base = await self._settings.library.load(session, row.id, suite_name)
             default_sha = self._suites.dataset_sha256(base)
             versions = [
                 self._use(
@@ -93,10 +93,12 @@ class AgentDatasetService:
             row = await self._scope.require(session, principal, project, "agent.update")
             await self._scope.check(session, principal, row, "asset.write", write=True)
             agent = await RegistryService.find_agent(session, row, agent_slug)
+            self._scope.check_open(f"agent '{agent_slug}'", agent.archived_at)
             suite_name = GateSettingsService.suite_name(agent)
             settings = GateSettings.model_validate(agent.gate_settings or {})
             project_slug = row.slug
-        found = self._suites.dataset_file(self._suites.load(suite_name))
+            suite = await self._settings.library.load(session, row.id, suite_name)
+        found = self._suites.dataset_file(suite)
         if found is None:
             raise InvalidInputError(f"suite {suite_name} has no dataset file to copy")
         content, filename = found

@@ -36,6 +36,7 @@ class TestLabInstall:
             "profile": "lab-review",
             "installed": False,
             "healthy": False,
+            "off": False,
         }
 
     def test_run_with_a_missing_lab_is_refused(self, tmp_path):

@@ -111,7 +111,7 @@ uvicorn evenbeam.app:app --reload --port 8000
 
 Too many failed sign-ins from one address or for one user name cause a temporary block.
 
-**Accounts.** An admin can deactivate a user: the sessions end and the API keys stop for good. An admin can also set a new password for a user. If no admin can sign in, run `python -m evenbeam.auth.reset <username>` in the studio-core container; it reads the password from the standard input.
+**Accounts.** An admin can deactivate a user: the sessions end and the API keys stop for good. No admin sets or knows the password of a user. An admin makes a link (`POST /users/{username}/password-link`) that works one time, for 24 hours. The user sets the password with it. The old password works until then, and the user can cancel the link in the profile. The profile also shows who made a link and when it was used. A new user sets the first password in the same way. If no admin can sign in, run `python -m evenbeam.auth.reset <username>` in the studio-core container; it reads the password from the standard input.
 
 **Sign-up with an invite link.** A team lead or an admin makes a link on the Teams page (`POST /api/v1/teams/{team}/invites`). The link has a team role, an optional project and project role, an expiry (1 to 30 days) and a limit of sign-ups (1 to 500). Share one link with the whole team. Each person opens `/join/<token>`, picks a username and a password and joins with the roles of the link. The server keeps only a hash of the token. A lead can revoke a link at any time. The audit log records `invite.create`, `invite.revoke` and `invite.accept`.
 
@@ -151,7 +151,7 @@ A project holds agents, datasets, corpora, prompts, workflows and runs. There ar
 | Activity of a project | `GET /api/v1/projects/{slug}/activity?user=&kind=&before=&limit=` | Members of the project. The entries are from the audit log, newest first. `kind` is the first part of the action, for example `gate` or `version`. |
 | Official golden set | `PUT /api/v1/assets/{id}/official` (`version`, `reason`; `null` clears it) | Project lead (`dataset.mark_official`). Datasets only. |
 | Notes | `GET` and `POST /api/v1/notes?project=` on an agent, a version, a gate run or a dataset version | All members read. `reviewer` and up write. A note does not change. There are no threads and no notifications. |
-| Provider access | `GET /api/v1/admin/provider-access`, `PUT /api/v1/admin/provider-access/{provider}` (`projects`; `null` opens it to all projects) | Platform admin. A run, a gate or a lab call of another project gets 403 and the audit entry `provider.denied`. `GET /api/v1/models?project=` shows only the models that the project can use. |
+| Provider access | `GET /api/v1/admin/provider-access`, `PUT /api/v1/admin/provider-access/{provider}` (`projects`; `null` opens it to all projects), `GET /api/v1/admin/provider-projects` (the names of all projects) | Platform admin. A run, a gate or a lab call of another project gets 403 and the audit entry `provider.denied`. `GET /api/v1/models?project=` shows only the models that the project can use. |
 | Lab calls | `/api/v1/labs/{lab}/{path}?project=` (`rag`, `prompt`, `schema`, `memory`, `review`) | `GET`: members of the project. Other methods: `engineer` and up (`lab.use`). The studio checks the provider of each model and refuses a corpus or dataset sha256 of another project. Then it sends the call to the lab. The studio does not keep a run record. |
 
 A gate setting can also set `margin`, the largest drop from the baseline that the gate accepts. The value must be lower than the margin of the suite.
@@ -322,7 +322,7 @@ If a stopped worker sends its result after the reaper closed the run, the studio
 
 **Run queue.** A new run gets the status `queued`. The queue starts it when the stack has fewer than `STUDIO_MAX_RUNNING` running runs and its project has fewer than `STUDIO_MAX_RUNNING_PER_PROJECT`. A value of 0 means no limit. When more projects wait, the queue starts first the run of the project with the fewest running runs, then the oldest run. Thus one project with many runs does not stop the other projects. The queue starts runs when a run ends, at start of the API and with the reaper. `GET /runs/queue` gives the waiting runs with their place.
 
-**Nightly check.** At `STUDIO_NIGHTLY_HOUR_UTC` the studio checks each production version. It resolves the inputs of the gate again and compares them with the `resolved` of the last gate:
+**Nightly check.** At `STUDIO_NIGHTLY_HOUR_UTC` the studio checks each production version. A platform admin can change the hour or switch the check off in the app (Operate, System, Checks). It resolves the inputs of the gate again and compares them with the `resolved` of the last gate:
 
 | Result | When |
 |---|---|
@@ -360,8 +360,11 @@ All paths start with `/api/v1`. `{agent}` is `/agents/{agent}?project=<project>`
 | `POST /auth/login`, `POST /auth/logout` | | Sign in, sign out. |
 | `GET /me` | signed in | The user, the teams and the permissions. |
 | `GET, POST /me/api-keys`, `DELETE /me/api-keys/{prefix}` | signed in | API keys of the user. |
-| `GET, POST /users`, `GET /audit` | admin | Users, audit log. |
-| `PATCH /users/{username}`, `PUT /users/{username}/password` | admin | Deactivate or activate a user; set a new password for a user. |
+| `GET, POST /users`, `GET /audit` | admin | Users, audit log. The log has the filters `action`, `actor`, `since` and `until`. |
+| `PATCH /users/{username}`, `POST /users/{username}/password-link`, `POST /users/{username}/sign-out` | admin | Deactivate or activate a user; make a password link for a user; end the sessions of a user. |
+| `GET, POST /password-links/{token}` | the link | Read a password link; set the own password with it. |
+| `GET /me/password-links`, `POST /me/password-links/cancel` | signed in | The links that an admin made for you; stop the open one. |
+| `PATCH /me` | signed in | Change your display name. |
 | `PUT /me/password` | signed in | Change your own password. The other sessions end. |
 | `GET, POST /teams/{team}/invites`, `DELETE /teams/{team}/invites/{prefix}` | `team.members` | Invite links of a team. The token is in the `POST` answer only. |
 | `GET /invites/{token}`, `POST /invites/{token}/accept` | | The team and the roles of a link; sign up and sign in. |
@@ -403,7 +406,9 @@ All paths start with `/api/v1`. `{agent}` is `/agents/{agent}?project=<project>`
 | `GET /runs/compare?a=&b=` | `run.read` | Two runs side by side: config differences of the nodes with the same id, rates with interval and n, latency p50/p95 with n, TTFT p50/p95 and tokens per second, gate verdicts and lab numbers. |
 | `GET, POST /workflows`, `GET /workflows/{id}` | signed in / `run.create` | Saved Studio workflows with their versions. |
 | `POST /workflows/{id}/versions`, `GET /workflows/{id}/versions/{n}` | `run.create` / signed in | A new version (the same workflow gives the existing one; node positions alone do not make a version); one version with its YAML and layout. |
-| `POST /runs/{id}/stop` | `run.stop` | Stop a queued or running run. 409 when it has ended. |
+| `POST /runs/{id}/pause`, `POST /runs/{id}/resume` | `run.stop` | Hold a queued or running run, and let the same run go on. The run keeps its answers and frees its place in the queue. Nodes that do not ask a model start again. A resume gives 409 when the dataset files changed. |
+| `POST /runs/{id}/stop` | `run.stop` | Stop a queued, running or paused run. 409 when it has ended. |
+| `POST /runs/{id}/continue` | `run.create` | Start a new run with the answers of a run that stopped or failed. |
 | `GET /runs/{id}/events` | `run.read` | Server-sent events of a run. |
 | `GET /nodes`, `POST /workflows/validate` | signed in | Node catalog, workflow check. |
 | `GET /health`, `GET /metrics` (no prefix) | | Liveness, Prometheus metrics. |
@@ -433,7 +438,7 @@ Swagger UI is at `/docs`. Click **Authorize** and paste an API key: a bearer key
 | `GATEWAY_URL` | `OLLAMA_HOST`, else `http://localhost:8080` | URL of evenbeam-gateway. |
 | `REVIEW_LAB_URL`, `MEMORY_LAB_URL`, `SCHEMA_LAB_URL`, `PROMPT_LAB_URL`, `RAG_LAB_URL` | `http://<lab service>:8000` | URLs of the lab services for the lab nodes. A lab whose host name does not resolve is not installed: its compose profile does not run. |
 | `GATEWAY_ADMIN_KEY_FILE` | | A file with `LLM_API_KEY=<admin key>`, for the Providers page. Only studio-core needs it. |
-| `CORS_ALLOWED_ORIGINS` | `localhost:5173`, `localhost:3000` | Origins of the UI. |
+| `CORS_ALLOWED_ORIGINS` | none | Other origins that can call the API with the session of a user. The UI does not need it: it has the API on its own origin. |
 
 ### Database migrations
 

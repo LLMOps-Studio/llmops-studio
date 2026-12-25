@@ -7,7 +7,14 @@ from typing import Any, ClassVar
 from evenbeam.client.lab_directory import LabDirectory
 from evenbeam.client.models import ChatMessage, ChatReply, LabStatus
 from evenbeam.engine import Workflow, WorkflowEdge, WorkflowNode
-from evenbeam.providers import ProviderReport, ProviderStatus
+from evenbeam.providers import (
+    ModelStatus,
+    OllamaReport,
+    OllamaServer,
+    ProviderReport,
+    ProviderStatus,
+    UpstreamModels,
+)
 
 
 class FakeChatClient:
@@ -201,6 +208,9 @@ class FakeLabDirectory:
     async def missing(self, labs: set[str]) -> list[str]:
         return sorted(labs - self.installed_labs)
 
+    async def turned_off(self, labs: set[str]) -> list[str]:
+        return []
+
     async def statuses(self) -> list[LabStatus]:
         return [
             LabStatus(
@@ -217,11 +227,16 @@ class FakeGatewayAdmin:
     """The admin API of a gateway with Ollama (local) and Groq (remote)."""
 
     def __init__(self) -> None:
+        self.mode = "allowlist"
         self.allowlist = ["api.groq.com"]
+        self.keys: dict[str, str] = {}
+        self.added: dict[str, str] = {}
+        self.models: dict[str, tuple[str, str]] = {}
+        self.ollama_url = "http://ollama:11434"
 
     async def providers(self) -> ProviderReport:
         return ProviderReport(
-            egress_mode="allowlist",
+            egress_mode=self.mode,
             allowlist=list(self.allowlist),
             providers=[
                 ProviderStatus(
@@ -231,6 +246,7 @@ class FakeGatewayAdmin:
                     host="api.groq.com",
                     key_env="GROQ_API_KEY",
                     key_set=True,
+                    key_source="app" if "groq" in self.keys else "env",
                     allowed="api.groq.com" in self.allowlist,
                 ),
                 ProviderStatus(
@@ -240,14 +256,76 @@ class FakeGatewayAdmin:
                     host="ollama",
                     key_env="",
                     key_set=False,
+                    key_source="none",
                     allowed=True,
                 ),
+                *(
+                    ProviderStatus(
+                        name=name,
+                        kind="openai_compat",
+                        local=False,
+                        host=url,
+                        key_env="",
+                        key_set=name in self.keys,
+                        allowed=False,
+                        added=True,
+                    )
+                    for name, url in self.added.items()
+                ),
+            ],
+            models=[
+                ModelStatus(name=name, provider=provider, model=model, added=True)
+                for name, (provider, model) in self.models.items()
             ],
         )
 
-    async def set_allowlist(self, hosts: list[str]) -> ProviderReport:
-        self.allowlist = sorted(set(hosts))
+    async def set_egress(
+        self, mode: str | None, hosts: list[str] | None
+    ) -> ProviderReport:
+        self.mode = mode or self.mode
+        if hosts is not None:
+            self.allowlist = sorted(set(hosts))
         return await self.providers()
+
+    async def set_key(self, provider: str, key: str | None) -> ProviderReport:
+        if key is None:
+            self.keys.pop(provider, None)
+        else:
+            self.keys[provider] = key
+        return await self.providers()
+
+    async def add_provider(self, name: str, base_url: str) -> ProviderReport:
+        self.added[name] = base_url
+        return await self.providers()
+
+    async def remove_provider(self, name: str) -> ProviderReport:
+        self.added.pop(name)
+        return await self.providers()
+
+    async def upstream_models(self, provider: str) -> UpstreamModels:
+        return UpstreamModels(provider=provider, models=["a", "b"])
+
+    async def add_model(self, name: str, provider: str, model: str) -> ProviderReport:
+        self.models[name] = (provider, model)
+        return await self.providers()
+
+    async def remove_model(self, name: str) -> ProviderReport:
+        self.models.pop(name)
+        return await self.providers()
+
+    async def ollama(self) -> OllamaReport:
+        return OllamaReport(
+            url=self.ollama_url,
+            connected=True,
+            changed=self.ollama_url != "http://ollama:11434",
+            found=[
+                OllamaServer(url=self.ollama_url, models=["good"], this_computer=True)
+            ],
+        )
+
+    async def set_ollama(self, url: str | None) -> OllamaReport:
+        self.ollama_url = url or "http://ollama:11434"
+        return await self.ollama()
 
     async def close(self) -> None:
         return None

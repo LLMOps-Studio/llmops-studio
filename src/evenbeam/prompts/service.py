@@ -55,7 +55,7 @@ class PromptStore:
             rows = await session.execute(
                 select(PromptRow, ProjectRow.slug)
                 .join(ProjectRow, ProjectRow.id == PromptRow.project_id)
-                .where(PromptRow.project_id.in_(ids))
+                .where(PromptRow.project_id.in_(ids), PromptRow.archived_at.is_(None))
                 .order_by(PromptRow.name)
             )
             return [
@@ -306,4 +306,6 @@ class PromptStore:
             )
         except NotFoundError:
             raise NotFoundError(f"prompt {prompt_id} does not exist") from None
+        if write:
+            self._scope.check_open(f"prompt '{prompt.name}'", prompt.archived_at)
         return prompt, slug

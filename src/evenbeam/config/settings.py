@@ -10,7 +10,9 @@ class StudioConfig(BaseModel):
     # SQLite needs no server, so studio-core also starts alone. The platform
     # stack sets a PostgreSQL URL (postgresql+asyncpg://...).
     database_url: str = "sqlite+aiosqlite:///./studio.db"
-    cors_origins: list[str] = ["http://localhost:5173", "http://localhost:3000"]
+    # Other origins that may call the API with the session of a user. None:
+    # the UI and `npm run dev` have the API on their own origin.
+    cors_origins: list[str] = []
     # Folder that dataset_loader reads from; paths outside it are refused.
     datasets_dir: str = "datasets"
     suites_dir: str = "suites"

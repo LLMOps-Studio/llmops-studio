@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .errors import DuplicateNodeTypeError, UnknownNodeTypeError
+from .models import NodeSpec
 from .node import Node
 
 
@@ -33,6 +34,9 @@ class NodeCatalog:
         return node_class(
             node_id, node_class.config_model.model_validate(config), self._resources
         )
+
+    def specs(self) -> list[NodeSpec]:
+        return [node_class.spec for node_class in self._nodes.values()]
 
     def describe(self) -> list[dict[str, Any]]:
         """Specs with the config JSON Schema, sorted by category and type.
