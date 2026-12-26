@@ -35,6 +35,9 @@
 - Encrypted in the database: display names, the reasons and details of the audit log, notes, errors, and the answers of runs and trace files. The key is a file outside the database. Rows of an earlier release are encrypted at the start. An earlier release cannot read them: make a backup before the update.
 - A request over 12 MB is refused before it is read. An answer of the API never runs as a page.
 
+### Fixed
+- Labs that do not run no longer delay the calls to the gateway (`make up-lite`).
+
 
 ## 1.0.1 (2026-12-24)
 
