@@ -1,6 +1,8 @@
 # Changelog
 
-## 1.1.0 (not released)
+## 1.1.0
+
+Version 1.0.1 has no release of its own: its changes are part of 1.1.0.
 
 ### Added
 - **Try models** (`POST /projects/{slug}/try`): one question to one model, with the time and the tokens. The answer is not stored.
@@ -39,7 +41,7 @@
 - Labs that do not run no longer delay the calls to the gateway (`make up-lite`).
 
 
-## 1.0.1 (2026-12-24)
+## 1.0.1 (part of 1.1.0)
 
 ### Added
 - `POST /api/v1/runs/{run_id}/stop` stops a queued or running run (permission `run.stop`, engineer and reviewer roles and above). The run gets the status `stopped`. A gate gets the verdict `STOPPED`, which does not replace an earlier verdict.
