@@ -4,7 +4,10 @@ studio-core (``StudioApp``) and the Celery worker build the same parts, so
 a run executes with the same catalog, store, finishers and events in both.
 """
 
+from typing import Any
+
 from evenbeam.agents import RegistryService
+from evenbeam.archive import ArchiveService, DescriptionService
 from evenbeam.assets import UploadStorage
 from evenbeam.assets.agent_datasets import AgentDatasetService
 from evenbeam.assets.service import AssetService
@@ -14,6 +17,7 @@ from evenbeam.auth import (
     AccountService,
     AuthService,
     LoginThrottle,
+    PasswordLinkService,
     Passwords,
 )
 from evenbeam.catalog import DatasetCatalog, PromptCatalog
@@ -28,20 +32,28 @@ from evenbeam.gates import (
     GateService,
     GateSettingsService,
     InputResolver,
+    JudgeAgreementService,
+    OwnSuiteService,
     SuiteStore,
 )
 from evenbeam.imports.service import TraceImportService
 from evenbeam.invites import InviteService
+from evenbeam.judging import ServiceDirectory
+from evenbeam.labpower import LabPowerService
 from evenbeam.labproxy import LabProxyService
+from evenbeam.messages import MessageService
 from evenbeam.nodes import StudioCatalog
 from evenbeam.notes import NoteService
 from evenbeam.observability import ObservabilityService
+from evenbeam.operation import OperationService
+from evenbeam.outbound import OutboundService, SecretBox
 from evenbeam.projects import ProjectService
 from evenbeam.prompts import PromptStore
 from evenbeam.providers import GatewayAdminClient, ProviderService
 from evenbeam.quotas import QuotaService
 from evenbeam.revalidation import RevalidationService
 from evenbeam.runs import (
+    AnswerStore,
     CeleryLauncher,
     InlineLauncher,
     InMemoryEventBroker,
@@ -54,6 +66,7 @@ from evenbeam.runs import (
     ValkeyEventBroker,
 )
 from evenbeam.system import SystemStatusService
+from evenbeam.trials import TrialService
 from evenbeam.workflows import WorkflowStore
 
 
@@ -66,25 +79,32 @@ class StudioServices:
         self.config = config or StudioConfig.from_env()
         self.chat_client = GatewayChatClient.from_env()
         self.lab_client = LabClient.from_env()
-        self.catalog = catalog or StudioCatalog.build(
-            {
-                "chat_client": self.chat_client,
-                "lab_client": self.lab_client,
-                "datasets_dir": self.config.datasets_dir,
-                "uploads_dir": self.config.uploads_dir,
-            }
-        )
-        self.database = Database(self.config.database_url)
+        self.box = SecretBox.of(self.config.uploads_dir)
+        resources: dict[str, Any] = {
+            "chat_client": self.chat_client,
+            "lab_client": self.lab_client,
+            "datasets_dir": self.config.datasets_dir,
+            "uploads_dir": self.config.uploads_dir,
+        }
+        self.catalog = catalog or StudioCatalog.build(resources)
+        self.database = Database(self.config.database_url, self.box)
         self.audit = AuditLog(self.database)
         passwords, throttle = Passwords(), LoginThrottle()
         self.auth = AuthService(self.database, self.audit, passwords, throttle)
         self.accounts = AccountService(self.database, passwords, throttle)
+        self.password_links = PasswordLinkService(self.database, passwords, throttle)
         self.policy = AccessPolicy.load()
+        self.outbound = OutboundService(self.database, self.policy, self.chat_client)
+        self.check_services = ServiceDirectory(
+            self.database, self.policy, self.outbound, self.box
+        )
+        resources["check_services"] = self.check_services
         self.invites = InviteService(self.database, self.policy)
         self.projects = ProjectService(self.database, self.policy)
         self.notes = NoteService(self.database, self.policy)
         self.registry = RegistryService(self.database, self.policy)
         self.store = RunStore(self.database)
+        self.answers = AnswerStore(self.database)
         self.broker = self._broker()
         self.runner = RunRunner(self.catalog, self.store, self.broker)
         self.labs = LabDirectory.from_env()
@@ -95,6 +115,8 @@ class StudioServices:
             self.config.max_running,
             self.config.max_running_per_project,
         )
+        self.operation = OperationService(self.database, self.policy, self.config)
+        self.queue.limits = self.operation.limits
         self.runs = RunService(
             self.catalog, self.store, launcher, self.labs, self.policy, self.queue
         )
@@ -118,9 +140,14 @@ class StudioServices:
         self.runs.quota = self.quotas
         self.runner.add_finisher(self.quotas)
         self.runner.add_finisher(self.queue)
+        self.own_suites = OwnSuiteService(
+            self.database, self.policy, self.gate_settings.library
+        )
         self.datasets = DatasetCatalog(self.suites, self.config.datasets_dir)
         self.prompts = PromptCatalog(self.database, self.policy)
         self.prompt_store = PromptStore(self.database, self.policy)
+        self.archive = ArchiveService(self.database, self.policy)
+        self.descriptions = DescriptionService(self.database, self.policy, self.archive)
         self.workflows = WorkflowStore(self.database, self.policy)
         self.storage = UploadStorage(self.config.uploads_dir)
         self.assets = AssetService(
@@ -134,15 +161,40 @@ class StudioServices:
         )
         self.observability = ObservabilityService(self.chat_client, self.store)
         self.fleet = FleetService(self.database, self.policy, self.gates)
+        self.fleet.proof_for = self.operation.proof_for
+        self.messages = MessageService(
+            self.database,
+            self.policy,
+            self.outbound,
+            self.box,
+            self.fleet,
+            self.operation.public_url,
+        )
+        # The last one: a slow channel does not hold the next run back.
+        self.runner.add_finisher(self.messages)
+        self.registry.watcher = self.messages
+        self.own_suites.tell = self.messages.tell_later
         self.revalidation = RevalidationService(
             self.database, self.policy, self.gates, self.config.nightly_max_age_days
         )
+        self.revalidation.max_age = self.operation.max_age
+        self.revalidation.alarm = self.messages
         self.gateway_admin = GatewayAdminClient.from_env()
         self.providers = ProviderService(
             self.database, self.policy, self.gateway_admin, self.chat_client
         )
         self.runs.pricing = self.providers
         self.runs.access = self.providers
+        self.trials = TrialService(
+            self.database, self.policy, self.chat_client, self.providers, self.quotas
+        )
+        self.agreement = JudgeAgreementService(
+            self.database, self.policy, self.chat_client, self.providers, self.quotas
+        )
+        self.lab_power = LabPowerService(
+            self.database, self.policy, self.labs, self.catalog
+        )
+        self.labs.off = self.lab_power.off
         self.lab_proxy = LabProxyService(
             self.database,
             self.policy,
@@ -154,6 +206,7 @@ class StudioServices:
         self.system = SystemStatusService(
             self.config.executor, self.chat_client, self.store, self.labs
         )
+        self.system.nightly_on = self.operation.nightly_on
 
     @property
     def inline(self) -> bool:
@@ -161,6 +214,7 @@ class StudioServices:
 
     async def close(self) -> None:
         await self.runs.stop()
+        await self.messages.close()
         await self.chat_client.close()
         await self.lab_client.close()
         await self.lab_proxy.close()

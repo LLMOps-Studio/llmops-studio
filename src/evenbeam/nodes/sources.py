@@ -49,11 +49,7 @@ class DatasetLoaderNode(Node):
     config: DatasetLoaderConfig
 
     async def run(self, inputs: dict[str, Any], context: RunContext) -> dict[str, Any]:
-        path = (
-            self._upload(self.config.sha256)
-            if self.config.sha256
-            else self._resolve(self.config.path)
-        )
+        path = self.file()
         records = self._read(path)
         items = [self._item(index, record) for index, record in enumerate(records)]
         canonical = json.dumps(
@@ -67,6 +63,12 @@ class DatasetLoaderNode(Node):
                 items=items,
             )
         }
+
+    def file(self) -> Path:
+        """The file that the node reads."""
+        if self.config.sha256:
+            return self._upload(self.config.sha256)
+        return self._resolve(self.config.path)
 
     def _resolve(self, relative: str) -> Path:
         root = Path(self.resources.get("datasets_dir", "datasets")).resolve()

@@ -49,7 +49,9 @@ class WorkflowStore:
             rows = await session.execute(
                 select(WorkflowRow, ProjectRow.slug)
                 .join(ProjectRow, ProjectRow.id == WorkflowRow.project_id)
-                .where(WorkflowRow.project_id.in_(ids))
+                .where(
+                    WorkflowRow.project_id.in_(ids), WorkflowRow.archived_at.is_(None)
+                )
                 .order_by(WorkflowRow.name)
             )
             return [
@@ -275,4 +277,6 @@ class WorkflowStore:
             )
         except NotFoundError:
             raise NotFoundError(f"workflow {workflow_id} does not exist") from None
+        if write:
+            self._scope.check_open(f"workflow '{workflow.name}'", workflow.archived_at)
         return workflow, slug

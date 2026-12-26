@@ -37,6 +37,24 @@ class TestFleet:
         assert fleet[1]["gate"]["verdict"] == "FAIL"
         assert fleet[1]["model"] == "bad"
 
+    def test_a_newer_version_that_failed_is_named(self, gates):
+        good = gates.version("good")
+        gates.gate(good)
+        gates.promote(good)
+        bad = gates.version("bad")
+        gates.gate(bad)
+
+        (live,) = gates.admin.get("/api/v1/fleet").json()
+
+        assert live["ref"] == "support/triage@v1"
+        assert live["failed_newest"]["ref"] == "support/triage@v2"
+        assert live["failed_newest"]["gate"]["verdict"] == "FAIL"
+
+        # A new version without a gate: nothing failed yet.
+        gates.version("other")
+        (live,) = gates.admin.get("/api/v1/fleet").json()
+        assert live["failed_newest"] is None
+
     def test_agent_without_release_shows_its_latest_version(self, gates):
         gates.version("good")
         gates.version("bad")

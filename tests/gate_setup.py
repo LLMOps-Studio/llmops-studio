@@ -40,9 +40,12 @@ class GateStudio:
         (folder / "suites" / "tickets.yaml").write_text(SUITE, encoding="utf-8")
         models = FakeChatClient(truth)
         uploads = folder / "uploads"
-        catalog = StudioCatalog.build(
-            {"chat_client": models, "datasets_dir": folder, "uploads_dir": uploads}
-        )
+        resources = {
+            "chat_client": models,
+            "datasets_dir": folder,
+            "uploads_dir": uploads,
+        }
+        catalog = StudioCatalog.build(resources)
         with StudioTestClient.admin(
             folder,
             catalog,
@@ -50,6 +53,8 @@ class GateStudio:
             suites_dir=str(folder / "suites"),
             uploads_dir=str(uploads),
         ) as (admin, studio):
+            resources["check_services"] = studio.check_services
+            studio.agreement.chat_client = models
             admin.post("/api/v1/teams", json={"slug": "support", "name": "Support"})
             StudioTestClient.join(admin, "support")
             admin.post(

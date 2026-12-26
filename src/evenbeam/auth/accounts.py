@@ -16,7 +16,8 @@ from evenbeam.errors import (
 )
 
 from .credentials import Passwords, Tokens
-from .models import PasswordChange, Principal, UserRecord
+from .links import PasswordLinkService
+from .models import PasswordChange, Principal, ProfileUpdate, UserRecord
 from .throttle import LoginThrottle
 
 
@@ -43,6 +44,7 @@ class AccountService:
             revoked = 0
             if not active:
                 await self._end_sessions(session, user)
+                await PasswordLinkService.cancel_open(session, user.id)
                 revoked = await self._revoke_keys(session, user)
             AuditLog.add(
                 session,
@@ -53,25 +55,69 @@ class AccountService:
             )
             return UserRecord.model_validate(user, from_attributes=True)
 
-    async def reset_password(
-        self, principal: Principal | None, username: str, password: str
-    ) -> None:
-        """A new password for a user who cannot sign in. Every session of
-        the user ends. ``principal`` None: from the command line."""
-        if principal is not None and username == principal.username:
-            raise ConflictError("change your own password with the current one")
+    async def set_admin(
+        self, principal: Principal, username: str, admin: bool
+    ) -> UserRecord:
+        """Give or take the rights of a platform admin. Nobody takes their
+        own, so one admin always stays."""
+        if username == principal.username and not admin:
+            raise ConflictError("another admin must take your admin rights")
+        async with self._database.session() as session, session.begin():
+            user = await self._find(session, username)
+            if user.is_admin != admin:
+                user.is_admin = admin
+                AuditLog.add(
+                    session,
+                    principal.user_id,
+                    "user.admin_give" if admin else "user.admin_take",
+                    f"user:{username}",
+                )
+            return UserRecord.model_validate(user, from_attributes=True)
+
+    async def sign_out(self, principal: Principal, username: str) -> None:
+        """End every session of a user, for example when somebody else has
+        the account. The password and the API keys stay."""
+        async with self._database.session() as session, session.begin():
+            user = await self._find(session, username)
+            await self._end_sessions(session, user)
+            AuditLog.add(
+                session, principal.user_id, "user.sign_out", f"user:{username}"
+            )
+
+    async def reset_password(self, username: str, password: str) -> None:
+        """A new password from the command line of the server, for an admin
+        who cannot sign in. Every session of the user ends."""
         async with self._database.session() as session, session.begin():
             user = await self._find(session, username)
             user.password_hash = self._passwords.hash(password)
             await self._end_sessions(session, user)
             AuditLog.add(
                 session,
-                principal.user_id if principal else None,
+                None,
                 "user.password_reset",
                 f"user:{username}",
-                detail={"via": "app" if principal else "command line"},
+                detail={"via": "command line"},
             )
         self._throttle.succeeded(username)
+
+    async def change_profile(
+        self, principal: Principal, change: ProfileUpdate
+    ) -> Principal:
+        """The user's own display name."""
+        if principal.via != "session":
+            raise ForbiddenError("sign in with the browser to change the profile")
+        async with self._database.session() as session, session.begin():
+            user = await self._find(session, principal.username)
+            before, user.display_name = user.display_name, change.display_name
+            if before != change.display_name:
+                AuditLog.add(
+                    session,
+                    user.id,
+                    "user.profile_change",
+                    f"user:{user.username}",
+                    detail={"before": before, "after": change.display_name},
+                )
+        return principal.model_copy(update={"display_name": change.display_name})
 
     async def change_password(
         self,
@@ -91,6 +137,7 @@ class AccountService:
             if valid:
                 user.password_hash = self._passwords.hash(change.password)
                 await self._end_sessions(session, user, keep=Tokens.digest(token))
+                await PasswordLinkService.cancel_open(session, user.id)
                 AuditLog.add(
                     session, user.id, "user.password_change", f"user:{user.username}"
                 )

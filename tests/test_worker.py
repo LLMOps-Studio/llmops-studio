@@ -80,6 +80,8 @@ class TestCelery:
         assert "studio.nightly_gates" in worker_app.tasks
         schedule = worker_app.conf.beat_schedule["nightly-gates"]
         assert schedule["task"] == "studio.nightly_gates"
+        # Hourly: the task itself looks at the hour that the admin set.
+        assert schedule["schedule"].hour == set(range(24))
         assert worker_app.conf.worker_prefetch_multiplier == 1
 
     def test_launcher_sends_the_run_id(self):

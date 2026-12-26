@@ -1,6 +1,47 @@
 # Changelog
 
-## 1.0.1 (2026-12-24)
+## 1.1.0
+
+Version 1.0.1 has no release of its own: its changes are part of 1.1.0.
+
+### Added
+- **Try models** (`POST /projects/{slug}/try`): one question to one model, with the time and the tokens. The answer is not stored.
+- Providers in the app: provider keys, provider models, the egress mode and the address of Ollama (`/admin/providers`, `/admin/ollama`). An admin enters a key; the gateway stores it encrypted and never shows it.
+- Check **judge**: another model reads each answer and says good or bad. Its opinion counts in the gate. `/agents/{agent}/judge` compares the judge with a person first.
+- Check **service**: your own program reads each answer. An admin allows the address. A request is signed, follows no redirect and never goes to an internal address. No answer gives ERROR, never PASS.
+- Own gates (`/projects/{project}/suites`): start from a gate, change its limits, see the result on the last versions, propose it. A lead publishes it as a new version.
+- Continue a stopped gate: it keeps the answers that it has.
+- Messages: one webhook address for each team; a project can have its own address or only the inbox. The scheduler sends what waits for a person, and a summary each morning.
+- Labs always on, on when needed, or off (`/admin/labs`).
+- Workflow nodes `model_judge`, `service_check`, `schema_extract_set`, `schema_probe_set`, `memory_chat_set` and `memory_consistency_check`.
+- Settings in the app: the hour of the nightly check, the age of a proof, and the runs at the same time (`/admin/operation`). A change needs no restart.
+- Archive an agent, a dataset, a corpus, a prompt, a workflow or a team, and bring it back (`/archive`). Nothing is deleted. A live agent, a dataset of a gate and a team with open projects cannot go to the archive.
+- Notes: change, delete, "needs an answer" and "solved".
+- Continue a stopped run (`POST /runs/{run_id}/continue`).
+- **Pause** a run or a gate (`POST /runs/{run_id}/pause`) and resume it (`/resume`). The run keeps its id and its answers and frees its place in the queue. Status `paused`, permission `run.stop`.
+- `GET /fleet` names the newest version when its gate failed (`failed_newest`).
+- `GET /admin/provider-projects`: the names of all projects, for the choice of who may use a provider.
+- `GET /audit` has the filters `actor`, `since` and `until`.
+- Edits: your display name (`PATCH /me`), the owner, contact and description of an agent (`PATCH /agents/{agent}`), the name of a team, the admin rights of a user, and descriptions (`PUT /descriptions`).
+- The nightly check can be off (`nightly_on`). An admin can still start one.
+
+### Changed
+- A live version without a check in the last 26 hours is `not_checked` in the fleet, with the time of its last PASS. Before, it looked the same as a failed one.
+- `STUDIO_MAX_RUNNING` and `STUDIO_MAX_RUNNING_PER_PROJECT` are first values. The settings in the app go before them.
+- A delete keeps the row. Own gates, check services and trace files go to the archive and can come back; a deleted note is hidden.
+- `CORS_ALLOWED_ORIGINS` is empty by default.
+- Migration 0016.
+
+### Security
+- **No admin sets the password of a user.** `PUT /users/{username}/password` is gone. `POST /users/{username}/password-link` makes a link that works one time, for 24 hours. The old password works until the user uses the link. The user sees each link in the profile and can cancel it. `POST /users/{username}/sign-out` ends the sessions of a user.
+- Encrypted in the database: display names, the reasons and details of the audit log, notes, errors, and the answers of runs and trace files. The key is a file outside the database. Rows of an earlier release are encrypted at the start. An earlier release cannot read them: make a backup before the update.
+- A request over 12 MB is refused before it is read. An answer of the API never runs as a page.
+
+### Fixed
+- Labs that do not run no longer delay the calls to the gateway (`make up-lite`).
+
+
+## 1.0.1 (part of 1.1.0)
 
 ### Added
 - `POST /api/v1/runs/{run_id}/stop` stops a queued or running run (permission `run.stop`, engineer and reviewer roles and above). The run gets the status `stopped`. A gate gets the verdict `STOPPED`, which does not replace an earlier verdict.

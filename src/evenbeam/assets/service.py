@@ -85,7 +85,7 @@ class AssetService:
             query = (
                 select(AssetRow, ProjectRow.slug)
                 .join(ProjectRow, ProjectRow.id == AssetRow.project_id)
-                .where(AssetRow.project_id.in_(ids))
+                .where(AssetRow.project_id.in_(ids), AssetRow.archived_at.is_(None))
             )
             if kind is not None:
                 query = query.where(AssetRow.kind == kind.value)
@@ -450,6 +450,8 @@ class AssetService:
             )
         except NotFoundError:
             raise NotFoundError(f"asset {asset_id} does not exist") from None
+        if write or permission is not None:
+            self._scope.check_open(f"'{asset.name}'", asset.archived_at)
         return asset, slug
 
     @staticmethod

@@ -55,6 +55,26 @@ class RunRoutes:
             "/{run_id}/stop", self.stop_run, methods=["POST"], response_model=RunRecord
         )
         self.router.add_api_route(
+            "/{run_id}/pause",
+            self.pause_run,
+            methods=["POST"],
+            response_model=RunRecord,
+        )
+        self.router.add_api_route(
+            "/{run_id}/resume",
+            self.resume_run,
+            methods=["POST"],
+            status_code=202,
+            response_model=RunAccepted,
+        )
+        self.router.add_api_route(
+            "/{run_id}/continue",
+            self.continue_run,
+            methods=["POST"],
+            status_code=202,
+            response_model=RunAccepted,
+        )
+        self.router.add_api_route(
             "/{run_id}/version-spec",
             self.version_spec,
             methods=["GET"],
@@ -118,6 +138,27 @@ class RunRoutes:
     async def stop_run(self, run_id: str, request: Request) -> RunRecord:
         """Stop a queued or running run; 409 when it has already ended."""
         return await self._service.stop_run(await self._auth.principal(request), run_id)
+
+    async def pause_run(self, run_id: str, request: Request) -> RunRecord:
+        """Hold a queued or running run; it keeps its answers. 409 when it
+        does not run."""
+        return await self._service.pause_run(
+            await self._auth.principal(request), run_id
+        )
+
+    async def resume_run(self, run_id: str, request: Request) -> RunAccepted:
+        """Let a paused run go on, with the same id; 409 when it is not
+        paused, or when its dataset changed."""
+        return await self._service.resume_run(
+            await self._auth.principal(request), run_id
+        )
+
+    async def continue_run(self, run_id: str, request: Request) -> RunAccepted:
+        """Start a new run with the answers of one that stopped or failed;
+        409 when it has none, or when its dataset changed."""
+        return await self._service.continue_run(
+            await self._auth.principal(request), run_id
+        )
 
     async def version_spec(self, run_id: str, request: Request) -> VersionSpecDraft:
         """An agent version spec from the model, prompt and RAG nodes of a run;

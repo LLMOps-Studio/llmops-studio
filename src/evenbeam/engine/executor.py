@@ -6,6 +6,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from .answers import AnswerLog
 from .catalog import NodeCatalog
 from .errors import NodeOutputError
 from .models import (
@@ -38,11 +39,15 @@ class WorkflowExecutor:
     """
 
     def __init__(
-        self, catalog: NodeCatalog, observer: RunObserver | None = None
+        self,
+        catalog: NodeCatalog,
+        observer: RunObserver | None = None,
+        answers: AnswerLog | None = None,
     ) -> None:
         self._catalog = catalog
         self._validator = WorkflowValidator(catalog)
         self._observer = observer or NullObserver()
+        self._answers = answers or AnswerLog()
 
     async def execute(
         self,
@@ -55,6 +60,7 @@ class WorkflowExecutor:
             run_id=run_id or uuid.uuid4().hex,
             workflow=workflow.name,
             params=params or {},
+            answers=self._answers,
         )
         results = {
             node.id: NodeRunResult(node_id=node.id, node_type=node.type)

@@ -35,14 +35,12 @@ class InputResolver:
         """``corpus_sha256``: the version that a named corpus means now;
         else the sha256 of the spec."""
         providers, tags = await self._lookup()
+        # The judge of the gate, else the one that the version names.
+        judge = suite.judge.model if suite.judge else candidate.judge
         return ResolvedInputs(
             candidate=self._model(candidate.model, providers, tags),
             baseline=self._model(baseline.model, providers, tags) if baseline else None,
-            judge=(
-                self._model(candidate.judge, providers, tags)
-                if candidate.judge
-                else None
-            ),
+            judge=self._model(judge, providers, tags) if judge else None,
             dataset_sha256=self._suites.dataset_sha256(suite),
             corpus_sha256=corpus_sha256 or candidate.corpus_ref,
             prompt_ref=candidate.prompt_ref,

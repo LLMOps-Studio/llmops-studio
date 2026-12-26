@@ -32,6 +32,11 @@ class NodeRunRecord(BaseModel):
     outputs: dict[str, Any] | None
     error_type: str | None
     error_message: str | None
+    # A node that asks for answers, in a run that did not succeed (yet): how
+    # many it wants, how many it has and when the last one came.
+    total: int | None = None
+    answered: int | None = None
+    last_answer_at: datetime | None = None
 
 
 class RunSummary(BaseModel):
@@ -86,6 +91,9 @@ class RunRecord(RunSummary):
     nodes: list[NodeRunRecord]
     # None when the run has no counted call.
     usage: RunUsage | None = None
+    # A stopped or failed run with kept answers: a new run can use them. A
+    # gate has its own continue, so this is false for the run of a gate.
+    can_continue: bool = False
 
 
 class MetricValue(BaseModel):

@@ -39,9 +39,16 @@ class WorkerJobs:
             await services.close()
         return status.value
 
-    async def nightly_gates(self) -> int:
+    async def nightly_gates(self) -> int | None:
+        """The morning message and the check, each in its hour; None when
+        no check ran."""
         services = StudioServices(self._config)
         try:
+            # The messages first: a check can take long.
+            if await services.operation.is_morning():
+                await services.messages.morning()
+            if not await services.operation.is_night():
+                return None
             report = await services.revalidation.night()
         finally:
             await services.close()
@@ -61,6 +68,8 @@ class WorkerJobs:
             # A lost dispatch (a worker that stopped after a run) is made
             # up here: queued runs that fit the limits start.
             await services.queue.dispatch()
+            await services.answers.prune()
+            await services.lab_power.apply()
         finally:
             await services.close()
         if closed:
@@ -78,7 +87,7 @@ class RunWorkflowTask(Task):
 class NightlyGatesTask(Task):
     name = StudioCelery.NIGHTLY_TASK
 
-    def run(self) -> int:
+    def run(self) -> int | None:
         return asyncio.run(WorkerJobs(StudioConfig.from_env()).nightly_gates())
 
 

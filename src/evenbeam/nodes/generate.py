@@ -58,10 +58,15 @@ class GenerateNode(Node):
 
         client: GatewayChatClient = self.resources["chat_client"]
         limit = asyncio.Semaphore(self.config.concurrency)
-        jobs = [
-            self._predict(client, limit, model, prompt, item, rerun)
+        wanted = [
+            (item, rerun)
             for rerun in range(self.config.reruns)
             for item in dataset.items
+        ]
+        kept = await context.answers.begin(context.run_id, self.node_id, len(wanted))
+        jobs = [
+            self._answer(context, kept, client, limit, model, prompt, item, rerun)
+            for item, rerun in wanted
         ]
         rows = list(await asyncio.gather(*jobs))
 
@@ -79,6 +84,32 @@ class GenerateNode(Node):
                 rows=rows,
             )
         }
+
+    async def _answer(
+        self,
+        context: RunContext,
+        kept: dict[tuple[str, int], dict[str, Any]],
+        client: GatewayChatClient,
+        limit: asyncio.Semaphore,
+        model: ModelRef,
+        prompt: PromptTemplate,
+        item: DatasetItem,
+        rerun: int,
+    ) -> Prediction:
+        """The answer that an earlier run has, or a new one. A failed call is
+        not kept: a later run asks again."""
+        if (item.id, rerun) in kept:
+            return Prediction.model_validate(kept[item.id, rerun])
+        row = await self._predict(client, limit, model, prompt, item, rerun)
+        if row.error is None:
+            await context.answers.add(
+                context.run_id,
+                self.node_id,
+                item.id,
+                rerun,
+                row.model_dump(mode="json"),
+            )
+        return row
 
     async def _predict(
         self,

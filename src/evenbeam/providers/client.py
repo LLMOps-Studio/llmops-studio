@@ -3,12 +3,15 @@
 import os
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from evenbeam_sdk.client.auth import GatewayAuth
 
-from .errors import GatewayAdminError
-from .models import ProviderReport
+from evenbeam.errors import StudioError
+
+from .errors import GatewayAdminError, GatewayRefusedError
+from .models import OllamaReport, ProviderReport, UpstreamModels
 
 
 class GatewayAdminClient:
@@ -52,9 +55,66 @@ class GatewayAdminClient:
             await self._call("GET", "/admin/providers")
         )
 
-    async def set_allowlist(self, hosts: list[str]) -> ProviderReport:
-        body = await self._call("PUT", "/admin/egress", {"allowlist": hosts})
-        return ProviderReport.model_validate(body)
+    async def set_egress(
+        self, mode: str | None, hosts: list[str] | None
+    ) -> ProviderReport:
+        body = {"mode": mode, "allowlist": hosts}
+        changes = {name: value for name, value in body.items() if value is not None}
+        return await self._change("PUT", "/admin/egress", changes)
+
+    async def set_key(self, provider: str, key: str | None) -> ProviderReport:
+        """None: forget the key of the app."""
+        path = f"/admin/providers/{self._quote(provider)}/key"
+        if key is None:
+            return await self._change("DELETE", path)
+        return await self._change("PUT", path, {"key": key})
+
+    async def add_provider(self, name: str, base_url: str) -> ProviderReport:
+        path = f"/admin/providers/{self._quote(name)}"
+        return await self._change("PUT", path, {"base_url": base_url})
+
+    async def remove_provider(self, name: str) -> ProviderReport:
+        return await self._change("DELETE", f"/admin/providers/{self._quote(name)}")
+
+    async def upstream_models(self, provider: str) -> UpstreamModels:
+        path = f"/admin/providers/{self._quote(provider)}/models"
+        return UpstreamModels.model_validate(await self._call("GET", path))
+
+    async def add_model(self, name: str, provider: str, model: str) -> ProviderReport:
+        body = {"provider": provider, "model": model}
+        return await self._change("PUT", f"/admin/models/{self._quote(name)}", body)
+
+    async def remove_model(self, name: str) -> ProviderReport:
+        return await self._change("DELETE", f"/admin/models/{self._quote(name)}")
+
+    async def ollama(self) -> OllamaReport:
+        return OllamaReport.model_validate(await self._call("GET", "/admin/ollama"))
+
+    async def set_ollama(self, url: str | None) -> OllamaReport:
+        body = await self._call("PUT", "/admin/ollama", {"url": url})
+        return OllamaReport.model_validate(body)
+
+    async def _change(
+        self, method: str, path: str, body: dict[str, Any] | None = None
+    ) -> ProviderReport:
+        return ProviderReport.model_validate(await self._call(method, path, body))
+
+    @staticmethod
+    def _quote(name: str) -> str:
+        return quote(name, safe="")
+
+    @staticmethod
+    def _refused(response: httpx.Response) -> StudioError:
+        """The reason that the gateway gives."""
+        try:
+            error = response.json()["error"]
+            return GatewayRefusedError(
+                response.status_code, str(error["code"]), str(error["message"])
+            )
+        except (ValueError, KeyError, TypeError):
+            return GatewayAdminError(
+                f"the gateway refused the call: HTTP {response.status_code}"
+            )
 
     async def _call(
         self, method: str, path: str, body: dict[str, Any] | None = None
@@ -69,9 +129,7 @@ class GatewayAdminClient:
         except httpx.HTTPError as error:
             raise GatewayAdminError(f"the gateway does not answer: {error}") from error
         if response.is_error:
-            raise GatewayAdminError(
-                f"the gateway refused {method} {path}: HTTP {response.status_code}"
-            )
+            raise self._refused(response)
         return response.json()
 
     async def close(self) -> None:

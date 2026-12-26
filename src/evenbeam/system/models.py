@@ -25,6 +25,8 @@ class SystemStatus(BaseModel):
     gateway: GatewayStatus
     runs: RunCounts
     labs: list[LabStatus] = []
+    # False: an admin switched the nightly check off.
+    nightly_on: bool = True
 
 
 class ModelList(BaseModel):

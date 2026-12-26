@@ -191,6 +191,12 @@ class TestCatalog:
             "faithfulness",
             "code_review_set",
             "findings_scorer",
+            "model_judge",
+            "service_check",
+            "schema_extract_set",
+            "schema_probe_set",
+            "memory_chat_set",
+            "memory_consistency_check",
         }
         for node in described:
             assert node["config_schema"]["type"] == "object"

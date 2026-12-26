@@ -43,6 +43,10 @@ class SuiteStore:
             data["checks"][name] = {"min_ci_lower": value}
         if settings.p95_max_s is not None:
             data["checks"]["latency"] = {"p95_max_s": settings.p95_max_s}
+        for name in Suite.OPTIONAL:
+            added = getattr(settings, name)
+            if added is not None:
+                data[name] = added.model_dump(mode="json")
         if settings.margin is not None and data["checks"].get("vs_baseline"):
             data["checks"]["vs_baseline"]["margin"] = settings.margin
         return Suite.model_validate(data)
@@ -83,6 +87,9 @@ class SuiteStore:
         if data["dataset"].get("sha256") is None:
             # Hashes of suites without uploads stay as they were.
             data["dataset"].pop("sha256", None)
+        for name in Suite.OPTIONAL:
+            if data[name] is None:
+                del data[name]
         digest.update(json.dumps(data, sort_keys=True).encode())
         if suite.dataset.sha256 is not None:
             digest.update(suite.dataset.sha256.encode())
@@ -157,6 +164,15 @@ class SuiteCompiler:
             self._edge("candidate_generate.predictions", "latency.predictions")
             self._edge("latency.latency", "gate.latency")
             self._edge("latency.latency", "report.latency")
+        for name, node_type, config in self._judging():
+            thresholds[name] = suite.rate_limits()[name]
+            self._node(f"candidate_{name}", node_type, config)
+            self._edge("dataset.dataset", f"candidate_{name}.dataset")
+            self._edge(
+                "candidate_generate.predictions", f"candidate_{name}.predictions"
+            )
+            self._edge(f"candidate_{name}.rate", "gate.rates")
+            self._edge(f"candidate_{name}.rate", "report.rates")
         if checks.vs_baseline is not None and baseline is not None:
             self._branch("baseline", baseline)
             self._node(
@@ -189,6 +205,24 @@ class SuiteCompiler:
             nodes=self._nodes,
             edges=self._edges,
         )
+
+    def _judging(self) -> list[tuple[str, str, dict]]:
+        """The checks that ask somebody else: (rate, node type, config)."""
+        suite, found = self._suite, []
+        if suite.judge is not None:
+            config = {
+                "judge_model": suite.judge.model,
+                "question": suite.judge.question,
+                "concurrency": min(suite.concurrency, 16),
+            }
+            found.append(("judge", "model_judge", config))
+        if suite.service is not None:
+            config = {
+                "service": suite.service.name,
+                "concurrency": min(suite.concurrency, 16),
+            }
+            found.append(("service", "service_check", config))
+        return found
 
     def _branch(self, prefix: str, spec: VersionSpec) -> None:
         suite = self._suite

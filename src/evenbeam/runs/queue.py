@@ -1,6 +1,7 @@
 """The run queue: a fair share of the executors for each project."""
 
 import logging
+from collections.abc import Awaitable, Callable
 
 from evenbeam.engine import RunResult
 
@@ -37,10 +38,14 @@ class RunQueue(RunFinisher):
         self._launcher = launcher
         self._max_running = max_running
         self._max_per_project = max_per_project
+        # Gives the limits of the moment; None: the ones above stay.
+        self.limits: Callable[[], Awaitable[tuple[int, int]]] | None = None
 
     async def dispatch(self) -> list[str]:
         """Start the queued runs that fit; returns their ids."""
         started: list[str] = []
+        if self.limits is not None:
+            self._max_running, self._max_per_project = await self.limits()
         while True:
             queued = await self._store.queue()
             running = await self._store.running_per_project()

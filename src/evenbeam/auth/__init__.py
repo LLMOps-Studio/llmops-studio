@@ -3,6 +3,7 @@
 from .accounts import AccountService
 from .authenticator import Authenticator
 from .credentials import Passwords, Tokens
+from .links import PasswordLinkService
 from .models import (
     ApiKeyCreate,
     ApiKeyCreated,
@@ -10,8 +11,12 @@ from .models import (
     LoginRequest,
     MeResponse,
     PasswordChange,
+    PasswordLinkCreated,
+    PasswordLinkPreview,
+    PasswordLinkRecord,
     PasswordReset,
     Principal,
+    ProfileUpdate,
     ProjectRole,
     Role,
     SessionGrant,
@@ -35,9 +40,14 @@ __all__ = [
     "LoginThrottle",
     "MeResponse",
     "PasswordChange",
+    "PasswordLinkCreated",
+    "PasswordLinkPreview",
+    "PasswordLinkRecord",
+    "PasswordLinkService",
     "PasswordReset",
     "Passwords",
     "Principal",
+    "ProfileUpdate",
     "ProjectRole",
     "Role",
     "SessionGrant",

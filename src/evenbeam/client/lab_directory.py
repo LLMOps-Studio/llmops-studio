@@ -6,12 +6,13 @@ is healthy when its /health answers.
 """
 
 import asyncio
-import socket
+from collections.abc import Awaitable, Callable
 from typing import ClassVar
 from urllib.parse import urlparse
 
 import httpx
 
+from .host_lookup import HostLookup
 from .labs import LabClient
 from .models import LabStatus
 
@@ -33,6 +34,9 @@ class LabDirectory:
     ) -> None:
         self._urls = {lab: url.rstrip("/") for lab, url in urls.items()}
         self._transport = transport
+        self._hosts = HostLookup()
+        # The labs that an admin turned off in the app.
+        self.off: Callable[[], Awaitable[set[str]]] | None = None
 
     @classmethod
     def from_env(cls) -> "LabDirectory":
@@ -40,25 +44,39 @@ class LabDirectory:
 
     async def installed(self, lab: str) -> bool:
         host = urlparse(self._urls.get(lab, "")).hostname
-        if not host:
-            return False
-        try:
-            await asyncio.get_running_loop().getaddrinfo(host, None)
-        except (socket.gaierror, UnicodeError):
-            return False
-        return True
+        return bool(host) and await self._hosts.exists(host)
 
     async def missing(self, labs: set[str]) -> list[str]:
         """The labs of ``labs`` that are not installed, sorted."""
         return sorted([lab for lab in labs if not await self.installed(lab)])
 
+    async def turned_off(self, labs: set[str]) -> list[str]:
+        """The labs of ``labs`` that an admin turned off, sorted."""
+        return sorted(labs & await self.off()) if self.off and labs else []
+
+    @staticmethod
+    def off_message(labs: list[str]) -> str:
+        return (
+            f"turned off: the {' and the '.join(labs)} lab; an admin can turn it on"
+            " (Operate, Labs)"
+        )
+
     async def statuses(self) -> list[LabStatus]:
+        off = await self.off() if self.off else set()
         async with httpx.AsyncClient(timeout=2.0, transport=self._transport) as client:
-            return list(
+            found = list(
                 await asyncio.gather(
                     *(self._status(client, lab) for lab in sorted(self._urls))
                 )
             )
+        return [
+            (
+                status.model_copy(update={"off": True, "healthy": False})
+                if status.name in off
+                else status
+            )
+            for status in found
+        ]
 
     async def _status(self, client: httpx.AsyncClient, lab: str) -> LabStatus:
         installed = await self.installed(lab)

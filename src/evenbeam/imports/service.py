@@ -130,7 +130,10 @@ class TraceImportService:
             ids = await self._scope.ids(session, principal, project)
             rows = await session.scalars(
                 select(TraceImportRow)
-                .where(TraceImportRow.project_id.in_(ids))
+                .where(
+                    TraceImportRow.project_id.in_(ids),
+                    TraceImportRow.archived_at.is_(None),
+                )
                 .order_by(TraceImportRow.id.desc())
             )
             return [await self._record(session, row) for row in rows]
@@ -165,9 +168,18 @@ class TraceImportService:
                     )
                 )
             )
+            free = await self._left_behind(session, row.project_id)
             created = duplicates = 0
             for trace in report.records:
                 content_hash = self.content_hash(trace)
+                if content_hash in free:
+                    old = free.pop(content_hash)
+                    old.import_id = import_id
+                    old.fields = mapper.row(trace).fields
+                    old.status = CandidateStatus.PENDING.value
+                    old.reviewed_by = old.reviewed_at = None
+                    created += 1
+                    continue
                 if content_hash in known:
                     duplicates += 1
                     continue
@@ -325,7 +337,7 @@ class TraceImportService:
     ) -> TraceImportRow:
         """The import; 404 when the user does not see its project."""
         row = await session.get(TraceImportRow, import_id)
-        if row is None:
+        if row is None or row.archived_at is not None:
             raise NotFoundError(f"import {import_id} does not exist")
         project = await session.get(ProjectRow, row.project_id)
         try:
@@ -367,6 +379,23 @@ class TraceImportService:
                 )
             rows.append(row)
         return rows
+
+    @staticmethod
+    async def _left_behind(
+        session: AsyncSession, project_id: int
+    ) -> dict[str, CandidateRow]:
+        """Candidates of archived imports that went into no dataset. The same
+        record in a new file takes them over."""
+        rows = await session.scalars(
+            select(CandidateRow)
+            .join(TraceImportRow, TraceImportRow.id == CandidateRow.import_id)
+            .where(
+                CandidateRow.project_id == project_id,
+                CandidateRow.status != CandidateStatus.ACCEPTED.value,
+                TraceImportRow.archived_at.is_not(None),
+            )
+        )
+        return {row.content_hash: row for row in rows}
 
     @staticmethod
     async def _same_project(

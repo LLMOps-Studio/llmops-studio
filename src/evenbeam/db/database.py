@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from .sealed import Box, Seal
+
 
 class Database:
     # SQLite (tests, local dev) has one writer at a time. A writer waits
@@ -17,12 +19,14 @@ class Database:
     # is too short when runs write in the background on a busy machine.
     SQLITE_BUSY_S: ClassVar[float] = 30.0
 
-    def __init__(self, url: str) -> None:
+    def __init__(self, url: str, box: Box | None = None) -> None:
+        """``box`` encrypts the sealed columns; without it they are plain."""
         self.url = url
         sqlite = url.startswith("sqlite")
         self.engine: AsyncEngine = create_async_engine(
             url, connect_args={"timeout": self.SQLITE_BUSY_S} if sqlite else {}
         )
+        Seal.attach(self.engine.sync_engine.dialect, box)
         if sqlite:
             event.listen(self.engine.sync_engine, "connect", self._sqlite_wal)
         self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)

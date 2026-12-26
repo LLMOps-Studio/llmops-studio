@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from evenbeam.config.settings import StudioConfig
 from evenbeam.db import Database
 from evenbeam.errors import StudioError
+from evenbeam.outbound import SecretBox
 
 from .accounts import AccountService
 from .credentials import Passwords
@@ -39,10 +40,11 @@ class PasswordResetCommand:
 
     @staticmethod
     async def run(username: str, password: str) -> None:
-        database = Database(StudioConfig.from_env().database_url)
+        config = StudioConfig.from_env()
+        database = Database(config.database_url, SecretBox.of(config.uploads_dir))
         try:
             accounts = AccountService(database, Passwords(), LoginThrottle())
-            await accounts.reset_password(None, username, password)
+            await accounts.reset_password(username, password)
         finally:
             await database.close()
 

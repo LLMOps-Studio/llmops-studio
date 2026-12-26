@@ -14,6 +14,10 @@ from evenbeam.gates import (
     GateSettingsService,
     GateSettingsView,
     GateTrigger,
+    JudgeAgreementService,
+    JudgeOpinion,
+    JudgeQuestion,
+    JudgeSamples,
     SuiteDetail,
 )
 
@@ -32,11 +36,13 @@ class GateRoutes:
         self,
         service: GateService,
         settings: GateSettingsService,
+        agreement: JudgeAgreementService,
         registry: RegistryService,
         authenticator: Authenticator,
     ) -> None:
         self._service = service
         self._settings = settings
+        self._agreement = agreement
         self._auth = authenticator
         self._address = ProjectAddress(registry, authenticator)
         self.router = APIRouter(prefix="/api/v1", tags=["gates"])
@@ -48,6 +54,9 @@ class GateRoutes:
             ("/gates/{gate_id}", self.get_gate, "GET", GateRunRecord, 200),
             (AGENT + "/gate-settings", self.get_settings, "GET", GateSettingsView, 200),
             (AGENT + "/gate-settings", self.put_settings, "PUT", GateSettingsView, 200),
+            ("/gates/{gate_id}/continue", self.resume, "POST", GateRunRecord, 202),
+            (AGENT + "/judge/samples", self.judge_samples, "GET", JudgeSamples, 200),
+            (AGENT + "/judge/ask", self.judge_ask, "POST", JudgeOpinion, 200),
             ("/suites", self.list_suites, "GET", list[str], 200),
             ("/suites/{name}", self.get_suite, "GET", SuiteDetail, 200),
         ]
@@ -129,14 +138,51 @@ class GateRoutes:
     async def get_gate(self, gate_id: int, request: Request) -> GateRunRecord:
         return await self._service.get(await self._auth.principal(request), gate_id)
 
-    async def list_suites(self, request: Request) -> list[str]:
-        await self._auth.principal(request)
-        return self._service.suite_names()
+    async def resume(self, gate_id: int, request: Request) -> GateRunRecord:
+        """Continue a gate that stopped or broke: a new gate uses the answers
+        that it has and asks for the others. 409 when an input changed."""
+        return await self._service.resume(await self._auth.principal(request), gate_id)
 
-    async def get_suite(self, name: str, request: Request) -> SuiteDetail:
-        """The suite file, parsed, with the hash that gate results carry."""
-        await self._auth.principal(request)
-        return self._service.suite(name)
+    async def judge_samples(
+        self, agent: str, request: Request, project: str | None = None
+    ) -> JudgeSamples:
+        """Answers of the agent's last gate, to compare a judge with a person."""
+        return await self._agreement.samples(
+            await self._auth.principal(request),
+            await self._address.slug(request, project),
+            agent,
+        )
+
+    async def judge_ask(
+        self,
+        agent: str,
+        body: JudgeQuestion,
+        request: Request,
+        project: str | None = None,
+    ) -> JudgeOpinion:
+        """What a judge says about one of the samples."""
+        return await self._agreement.ask(
+            await self._auth.principal(request),
+            await self._address.slug(request, project),
+            agent,
+            body,
+        )
+
+    async def list_suites(
+        self, request: Request, project: str | None = None
+    ) -> list[str]:
+        """The built-in gates; with ``?project=`` its published ones too."""
+        return await self._service.suite_names(
+            await self._auth.principal(request), project
+        )
+
+    async def get_suite(
+        self, name: str, request: Request, project: str | None = None
+    ) -> SuiteDetail:
+        """The suite, parsed, with the hash that gate results carry."""
+        return await self._service.suite(
+            await self._auth.principal(request), name, project
+        )
 
     async def get_settings(
         self, agent: str, request: Request, project: str | None = None

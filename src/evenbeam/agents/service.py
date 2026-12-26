@@ -39,6 +39,7 @@ from .models import (
     AgentCreate,
     AgentRecord,
     AgentType,
+    AgentUpdate,
     Decision,
     Stage,
     StageChange,
@@ -49,6 +50,7 @@ from .models import (
     VersionRecord,
     VersionSpec,
 )
+from .watcher import StageWatcher
 
 
 class RegistryService:
@@ -79,6 +81,8 @@ class RegistryService:
         self._database = database
         self._policy = policy
         self.scope = ProjectScope(policy)
+        # Told after a stage change is saved.
+        self.watcher: StageWatcher | None = None
 
     # ------------------------------------------------------------- teams
 
@@ -124,20 +128,30 @@ class RegistryService:
         self._policy.require(principal, "team.update", team_slug)
         async with self._database.session() as session, session.begin():
             team = await self.find_team(session, team_slug)
-            if team.rollback_needs_gate != body.rollback_needs_gate:
-                team.rollback_needs_gate = body.rollback_needs_gate
+            change = {
+                name: value
+                for name, value in body.model_dump(exclude_none=True).items()
+                if getattr(team, name) != value
+            }
+            for name, value in change.items():
+                setattr(team, name, value)
+            if change:
                 AuditLog.add(
                     session,
                     principal.user_id,
                     "team.update",
                     f"team:{team_slug}",
-                    detail=body.model_dump(),
+                    detail=change,
                 )
             return await self._team_record(session, team)
 
     async def list_teams(self, principal: Principal) -> list[TeamRecord]:
         async with self._database.session() as session:
-            teams = await session.scalars(select(TeamRow).order_by(TeamRow.slug))
+            teams = await session.scalars(
+                select(TeamRow)
+                .where(TeamRow.archived_at.is_(None))
+                .order_by(TeamRow.slug)
+            )
             visible = [
                 team
                 for team in teams
@@ -270,6 +284,38 @@ class RegistryService:
             )
             return await self._agent_record(session, row, agent)
 
+    async def update_agent(
+        self,
+        principal: Principal,
+        project: str | None,
+        agent_slug: str,
+        body: AgentUpdate,
+    ) -> AgentRecord:
+        """The owner, the on-call contact and the description."""
+        async with self._database.session() as session, session.begin():
+            row = await self.scope.require(session, principal, project, "agent.update")
+            agent = await self.find_agent(session, row, agent_slug)
+            self.scope.check_open(f"agent '{agent_slug}'", agent.archived_at)
+            change = body.model_dump(exclude_none=True, exclude={"owner"})
+            for name, value in change.items():
+                setattr(agent, name, value)
+            if body.owner is not None:
+                owner = await self.find_user(session, body.owner)
+                if not owner.is_active:
+                    raise InvalidInputError(f"the account '{body.owner}' is closed")
+                agent.owner_id = owner.id
+                change["owner"] = body.owner
+            if change:
+                AuditLog.add(
+                    session,
+                    principal.user_id,
+                    "agent.update",
+                    f"agent:{row.slug}/{agent_slug}",
+                    detail=change,
+                    project_id=row.id,
+                )
+            return await self._agent_record(session, row, agent)
+
     async def list_agents(
         self, principal: Principal, project: str | None
     ) -> list[AgentRecord]:
@@ -280,7 +326,7 @@ class RegistryService:
             rows = await session.execute(
                 select(ProjectRow, AgentRow)
                 .join(AgentRow, AgentRow.project_id == ProjectRow.id)
-                .where(ProjectRow.id.in_(ids))
+                .where(ProjectRow.id.in_(ids), AgentRow.archived_at.is_(None))
                 .order_by(ProjectRow.slug, AgentRow.slug)
             )
             records = []
@@ -310,7 +356,10 @@ class RegistryService:
     ) -> tuple[ProjectRow, AgentRow]:
         """The project and the agent, when the principal has ``permission``."""
         row = await self.scope.require(session, principal, project, permission, write)
-        return row, await self.find_agent(session, row, agent_slug)
+        agent = await self.find_agent(session, row, agent_slug)
+        if write:
+            self.scope.check_open(f"agent '{agent_slug}'", agent.archived_at)
+        return row, agent
 
     # ---------------------------------------------------------- versions
 
@@ -396,6 +445,21 @@ class RegistryService:
             return await self._version_record(session, row, agent, version)
 
     async def change_stage(
+        self,
+        principal: Principal,
+        project: str | None,
+        agent_slug: str,
+        number: int,
+        change: StageChange,
+    ) -> VersionRecord:
+        record = await self._change_stage(
+            principal, project, agent_slug, number, change
+        )
+        if self.watcher is not None:
+            await self.watcher.stage_changed(record.ref, principal.username)
+        return record
+
+    async def _change_stage(
         self,
         principal: Principal,
         project: str | None,
@@ -534,7 +598,7 @@ class RegistryService:
                 AuditRow.action.in_(cls.STAGE_ACTIONS),
             )
         )
-        return any(detail["to"] == Stage.PRODUCTION.value for detail in details)
+        return any(detail.get("to") == Stage.PRODUCTION.value for detail in details)
 
     async def _check_rollback(
         self, session: AsyncSession, ref: str, change: StageChange

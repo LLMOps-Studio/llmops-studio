@@ -26,7 +26,7 @@ from evenbeam.errors import (
     NotFoundError,
 )
 from evenbeam.projects import ProjectScope
-from evenbeam.runs import RunFinisher, RunRequest, RunRunner, RunService
+from evenbeam.runs import AnswerStore, RunFinisher, RunRequest, RunRunner, RunService
 
 from .changes import InputChanges
 from .models import (
@@ -92,9 +92,11 @@ class GateService(RunFinisher):
         number: int,
         request: GateRequest,
         trigger: GateTrigger | None = None,
+        earlier: GateRunRow | None = None,
     ) -> GateRunRecord:
         """``trigger``: None means a person, or CI when the request came
-        with an API key."""
+        with an API key. ``earlier``: a gate that stopped; this one uses its
+        answers, so its inputs must be the same."""
         if trigger is None:
             trigger = (
                 GateTrigger.CI if principal.via == "api_key" else GateTrigger.MANUAL
@@ -103,13 +105,16 @@ class GateService(RunFinisher):
             row = await self._scope.require(session, principal, project, "gate.run")
             project_id, project_slug = row.id, row.slug
             agent = await RegistryService.find_agent(session, row, agent_slug)
+            self._scope.check_open(f"agent '{agent_slug}'", agent.archived_at)
             version = await RegistryService.find_version(session, agent, number)
             baseline = await self._baseline(session, agent, version, request.baseline)
             # The agent's settings change its own suite only.
             if request.suite in ("", self._settings.suite_name(agent)):
                 suite = await self._settings.effective(session, agent)
             else:
-                suite = self._suites.load(request.suite)
+                suite = await self._settings.library.load(
+                    session, project_id, request.suite
+                )
             candidate_spec = VersionSpec.model_validate(version.spec)
             corpus = await self._corpus(session, project_id, candidate_spec)
 
@@ -119,6 +124,14 @@ class GateService(RunFinisher):
             candidate_spec, baseline_spec, suite, corpus
         )
         resolved_hash = resolved.content_hash()
+        if earlier is not None and (earlier.suite_hash, earlier.resolved_hash) != (
+            suite_hash,
+            resolved_hash,
+        ):
+            raise ConflictError(
+                "the dataset, the gate or a model changed since: old and new"
+                " answers do not mix. Start the gate again."
+            )
         if not request.force:
             reused = await self._reusable(version, baseline, suite_hash, resolved_hash)
             if reused is not None:
@@ -130,7 +143,10 @@ class GateService(RunFinisher):
             candidate_ref, candidate_spec, baseline_spec
         )
         run_id = await self._runs.prepare(
-            RunRequest(workflow=workflow), project_id, principal
+            RunRequest(workflow=workflow),
+            project_id,
+            principal,
+            earlier.run_id if earlier else None,
         )
         async with self._database.session() as session, session.begin():
             row = GateRunRow(
@@ -158,12 +174,53 @@ class GateService(RunFinisher):
                 principal.user_id,
                 "gate.run",
                 f"version:{candidate_ref}",
-                detail={"suite": suite.ref, "run_id": run_id, "trigger": trigger.value},
+                detail={
+                    "suite": suite.ref,
+                    "run_id": run_id,
+                    "trigger": trigger.value,
+                    **({"continues": earlier.id} if earlier else {}),
+                },
                 project_id=project_id,
             )
             record = await self._record(session, row)
         await self._runs.launch(run_id)
         return record
+
+    async def resume(self, principal: Principal, gate_id: int) -> GateRunRecord:
+        """A new gate that uses the answers of one that stopped or broke, and
+        asks only for the missing ones."""
+        async with self._database.session() as session:
+            row = await session.get(GateRunRow, gate_id)
+            if row is None:
+                raise NotFoundError(f"gate run {gate_id} does not exist")
+            await self._require_read(session, principal, row)
+            if not await self._can_continue(session, row):
+                raise ConflictError(
+                    "only a gate that stopped, with kept answers, can continue"
+                )
+            version = await session.get(AgentVersionRow, row.agent_version_id)
+            agent = await session.get(AgentRow, version.agent_id)
+            project = await session.get(ProjectRow, agent.project_id)
+            baseline = (
+                await session.get(AgentVersionRow, row.baseline_version_id)
+                if row.baseline_version_id
+                else None
+            )
+            slug, agent_slug, number = project.slug, agent.slug, version.number
+            before = baseline.number if baseline else None
+        return await self.start(
+            principal,
+            slug,
+            agent_slug,
+            number,
+            GateRequest(suite=row.suite.split("@")[0], baseline=before, force=True),
+            earlier=row,
+        )
+
+    async def _can_continue(self, session: AsyncSession, row: GateRunRow) -> bool:
+        return row.verdict in (self.ERROR, self.STOPPED) and await AnswerStore.kept(
+            session, row.run_id
+        )
 
     async def pending_changes(
         self, principal: Principal, project: str, agent_slug: str, number: int
@@ -364,11 +421,27 @@ class GateService(RunFinisher):
                 diffs.append(SpecDiff(field=name, a=left, b=right))
         return diffs
 
-    def suite_names(self) -> list[str]:
-        return self._suites.names()
+    async def suite_names(self, principal: Principal, project: str | None) -> list[str]:
+        """The built-in gates; with ``project`` its published ones too."""
+        if project is None:
+            return self._suites.names()
+        async with self._database.session() as session:
+            row = await self._scope.require(
+                session, principal, project, "agent.read", write=False
+            )
+            return await self._settings.library.names(session, row.id)
 
-    def suite(self, name: str) -> SuiteDetail:
-        suite = self._suites.load(name)
+    async def suite(
+        self, principal: Principal, name: str, project: str | None
+    ) -> SuiteDetail:
+        if project is None:
+            suite = self._suites.load(name)
+        else:
+            async with self._database.session() as session:
+                row = await self._scope.require(
+                    session, principal, project, "agent.read", write=False
+                )
+                suite = await self._settings.library.load(session, row.id, name)
         return SuiteDetail(
             name=name, suite_hash=self._suites.suite_hash(suite), suite=suite
         )
@@ -481,6 +554,7 @@ class GateService(RunFinisher):
             resolved=(
                 ResolvedInputs.model_validate(row.resolved) if row.resolved else None
             ),
+            can_continue=await self._can_continue(session, row),
             trigger=GateTrigger(row.trigger or GateTrigger.MANUAL.value),
             changes=(
                 [InputChange.model_validate(item) for item in row.changes]

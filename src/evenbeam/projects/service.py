@@ -351,5 +351,13 @@ class ProjectService:
         return await session.scalar(
             select(func.count())
             .select_from(table)
-            .where(table.project_id == project.id, *where)
+            .where(
+                table.project_id == project.id,
+                *(
+                    [table.archived_at.is_(None)]
+                    if hasattr(table, "archived_at")
+                    else []
+                ),
+                *where,
+            )
         )

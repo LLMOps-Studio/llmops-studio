@@ -24,3 +24,5 @@ class LabStatus(BaseModel):
     # False: the lab does not run in this deployment; the UI hides it.
     installed: bool
     healthy: bool
+    # An admin turned the lab off in the app.
+    off: bool = False

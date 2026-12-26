@@ -1,5 +1,6 @@
 """Typed workflow engine: node specs, validation and async execution."""
 
+from .answers import AnswerLog
 from .catalog import NodeCatalog
 from .errors import (
     DuplicateNodeTypeError,
@@ -32,6 +33,7 @@ from .validator import WorkflowValidator
 from .workflow_file import WorkflowFile
 
 __all__ = [
+    "AnswerLog",
     "DuplicateNodeTypeError",
     "EngineError",
     "FanOutObserver",

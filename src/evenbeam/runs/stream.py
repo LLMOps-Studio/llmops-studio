@@ -22,6 +22,7 @@ class RunEventStream:
     """
 
     KEEPALIVE_S = 15.0
+    OPEN = (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.PAUSED)
 
     def __init__(self, broker: RunEventBroker, store: RunStore) -> None:
         self._broker = broker
@@ -33,8 +34,8 @@ class RunEventStream:
         try:
             record = await self._store.get(run_id)
             yield self._format("snapshot", record.model_dump_json())
-            # A queued run keeps the stream open: its events come later.
-            if record.status not in (RunStatus.QUEUED, RunStatus.RUNNING):
+            # A queued or paused run keeps the stream open: its events come later.
+            if record.status not in self.OPEN:
                 return
             while True:
                 event = await subscription.next(self.KEEPALIVE_S)

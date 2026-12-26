@@ -40,7 +40,10 @@ class TeamCreate(BaseModel):
 
 
 class TeamUpdate(BaseModel):
-    rollback_needs_gate: bool
+    """Only the fields that change."""
+
+    rollback_needs_gate: bool | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class TeamRecord(BaseModel):
@@ -61,6 +64,14 @@ class AgentCreate(BaseModel):
     description: str = Field(default="", max_length=2000)
     owner: str | None = None
     on_call: str = Field(default="", max_length=200)
+
+
+class AgentUpdate(BaseModel):
+    """Only the fields that change. The slug and the type stay."""
+
+    description: str | None = Field(default=None, max_length=2000)
+    owner: str | None = None
+    on_call: str | None = Field(default=None, max_length=200)
 
 
 class AgentRecord(BaseModel):

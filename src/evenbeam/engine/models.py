@@ -6,6 +6,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from .answers import AnswerLog
+
 
 class PortType(str, Enum):
     """The type of the data that flows on an edge.
@@ -146,6 +148,8 @@ class RunStatus(str, Enum):
     RUNNING = "running"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
+    # A person paused it: the same run goes on later with the answers it has.
+    PAUSED = "paused"
     # A person stopped it; its results are not complete.
     STOPPED = "stopped"
 
@@ -156,6 +160,10 @@ class RunContext(BaseModel):
     run_id: str
     workflow: str
     params: dict[str, Any] = {}
+    # Keeps each answer as it arrives.
+    answers: AnswerLog = Field(default_factory=AnswerLog, exclude=True)
+
+    model_config = {"arbitrary_types_allowed": True}
 
 
 class RunResult(BaseModel):
@@ -169,7 +177,7 @@ class RunEvent(BaseModel):
     """A change of state during a run. The API sends these as SSE."""
 
     run_id: str
-    kind: str  # run_started | node_started | node_finished | run_finished
+    kind: str  # run_started | run_paused | node_started | node_finished | run_finished
     node_id: str | None = None
     status: str
     at: datetime = Field(default_factory=lambda: datetime.now(UTC))
